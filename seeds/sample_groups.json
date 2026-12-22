@@ -1,0 +1,80 @@
+{
+  "version": "1.0",
+  "description": "Public sample entity groups for local development and CI",
+  "groups": [
+    {
+      "group_id": "kr_semiconductor_hbm",
+      "group_name": "반도체/HBM",
+      "stocks": [
+        {
+          "code": "005930",
+          "name": "삼성전자",
+          "aliases": ["삼전", "Samsung Electronics", "삼성전자(주)"]
+        },
+        {
+          "code": "000660",
+          "name": "SK하이닉스",
+          "aliases": ["하이닉스", "SK Hynix", "하이닉스반도체"]
+        },
+        {
+          "code": "042700",
+          "name": "한미반도체",
+          "aliases": ["한미반도", "Hanmi Semiconductor"]
+        }
+      ]
+    },
+    {
+      "group_id": "kr_ai_cloud",
+      "group_name": "AI/클라우드",
+      "stocks": [
+        {
+          "code": "035420",
+          "name": "NAVER",
+          "aliases": ["네이버", "NHN"]
+        },
+        {
+          "code": "035720",
+          "name": "카카오",
+          "aliases": ["Kakao", "다음카카오"]
+        }
+      ]
+    },
+    {
+      "group_id": "kr_secondary_battery",
+      "group_name": "2차전지",
+      "stocks": [
+        {
+          "code": "373220",
+          "name": "LG에너지솔루션",
+          "aliases": ["LG엔솔", "LG Energy Solution"]
+        },
+        {
+          "code": "006400",
+          "name": "삼성SDI",
+          "aliases": ["Samsung SDI", "SDI"]
+        },
+        {
+          "code": "247540",
+          "name": "에코프로비엠",
+          "aliases": ["Ecopro BM", "에코프로BM"]
+        }
+      ]
+    },
+    {
+      "group_id": "kr_automotive",
+      "group_name": "자동차",
+      "stocks": [
+        {
+          "code": "005380",
+          "name": "현대차",
+          "aliases": ["현대자동차", "Hyundai Motor"]
+        },
+        {
+          "code": "000270",
+          "name": "기아",
+          "aliases": ["기아차", "기아자동차", "Kia"]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>stock-market-msa Web Monitor</title>
+</head>
+<body>
+  <main>
+    <h1>stock-market-msa Web Monitor</h1>
+    <p>Day 1 scaffold — API health endpoint proxied at <code>/v1/health/pipeline</code>.</p>
+    <pre id="status">Checking...</pre>
+  </main>
+  <script>
+    fetch("/v1/health/pipeline")
+      .then((res) => res.json())
+      .then((data) => {
+        document.getElementById("status").textContent = JSON.stringify(data, null, 2);
+      })
+      .catch((err) => {
+        document.getElementById("status").textContent = String(err);
+      });
+  </script>
+</body>
+</html>

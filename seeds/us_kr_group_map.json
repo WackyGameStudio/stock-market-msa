@@ -1,0 +1,54 @@
+{
+  "version": "1.0",
+  "description": "Public sample US ticker/index to KR group mappings",
+  "mappings": [
+    {
+      "ticker": "NVDA",
+      "cik": "0001045810",
+      "name_en": "NVIDIA",
+      "kr_bt2_group_id": "kr_semiconductor_hbm",
+      "relation_note": "AI GPU and HBM supply chain",
+      "weight": 5
+    },
+    {
+      "ticker": "AVGO",
+      "cik": "0001730168",
+      "name_en": "Broadcom",
+      "kr_bt2_group_id": "kr_semiconductor_hbm",
+      "relation_note": "Custom AI ASIC and networking semiconductors",
+      "weight": 4
+    },
+    {
+      "ticker": "MU",
+      "cik": "0000723125",
+      "name_en": "Micron Technology",
+      "kr_bt2_group_id": "kr_semiconductor_hbm",
+      "relation_note": "Memory DRAM and HBM peer",
+      "weight": 5
+    },
+    {
+      "ticker": "TSLA",
+      "cik": "0001318605",
+      "name_en": "Tesla",
+      "kr_bt2_group_id": "kr_secondary_battery",
+      "relation_note": "EV demand and battery supply chain",
+      "weight": 5
+    },
+    {
+      "ticker": "TSLA",
+      "cik": "0001318605",
+      "name_en": "Tesla",
+      "kr_bt2_group_id": "kr_automotive",
+      "relation_note": "Global EV peer and autonomous driving sentiment",
+      "weight": 3
+    },
+    {
+      "ticker": "AAPL",
+      "cik": "0000320193",
+      "name_en": "Apple",
+      "kr_bt2_group_id": "kr_ai_cloud",
+      "relation_note": "On-device AI and consumer ecosystem sentiment",
+      "weight": 3
+    }
+  ]
+}
