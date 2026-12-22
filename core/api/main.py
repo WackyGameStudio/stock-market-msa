@@ -1,65 +1,79 @@
 import logging
+import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Any
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.api.routers import briefings, entities, events, health, stocks
+from core.api.schemas import ErrorResponse
+from core.api.sse_hub import EventStreamHub
 from core.shared.config import get_settings
-from core.shared.db import get_db_session
+from core.shared.db import _default_session_factory
 from core.shared.logging import configure_logging, get_trace_id, set_trace_id
 
 logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     configure_logging(settings.log_level)
+    app.state.session_factory = _default_session_factory()
+
+    sse_hub: EventStreamHub | None = None
+    if os.getenv("DISABLE_SSE_LISTENER") != "1":
+        sse_hub = EventStreamHub(settings.database_url)
+        await sse_hub.start()
+    app.state.sse_hub = sse_hub
+
     logger.info("core-api starting up")
     yield
+    if sse_hub is not None:
+        await sse_hub.stop()
     logger.info("core-api shutting down")
 
 
-app = FastAPI(
-    title="stock-market-msa core-api",
-    version="0.1.0",
-    lifespan=lifespan,
-)
+def create_app() -> FastAPI:
+    application = FastAPI(
+        title="stock-market-msa core-api",
+        version="0.1.0",
+        lifespan=lifespan,
+    )
+    # Default session_factory so ASGI test transports without lifespan still work.
+    application.state.session_factory = _default_session_factory()
+    application.state.sse_hub = None
+
+    @application.middleware("http")
+    async def trace_id_middleware(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        incoming = request.headers.get("X-Trace-ID") or str(uuid4())
+        set_trace_id(incoming)
+        response = await call_next(request)
+        response.headers["X-Trace-ID"] = incoming
+        return response
+
+    @application.exception_handler(HTTPException)
+    async def http_exception_handler(_: Request, exc: HTTPException) -> JSONResponse:
+        body = ErrorResponse(detail=str(exc.detail), trace_id=get_trace_id())
+        return JSONResponse(status_code=exc.status_code, content=body.model_dump())
+
+    @application.exception_handler(Exception)
+    async def unhandled_exception_handler(_: Request, exc: Exception) -> JSONResponse:
+        logger.exception("Unhandled API exception: %s", type(exc).__name__)
+        body = ErrorResponse(detail="Internal server error", trace_id=get_trace_id())
+        return JSONResponse(status_code=500, content=body.model_dump())
+
+    application.include_router(briefings.router)
+    application.include_router(events.router)
+    application.include_router(stocks.router)
+    application.include_router(entities.router)
+    application.include_router(health.router)
+    return application
 
 
-@app.middleware("http")
-async def trace_id_middleware(
-    request: Request,
-    call_next: Callable[[Request], Awaitable[Response]],
-) -> Response:
-    incoming = request.headers.get("X-Trace-ID") or str(uuid4())
-    set_trace_id(incoming)
-    response = await call_next(request)
-    response.headers["X-Trace-ID"] = incoming
-    return response
-
-
-@app.get("/v1/health/pipeline")
-async def health_pipeline(
-    session: AsyncSession = Depends(get_db_session),  # noqa: B008
-) -> JSONResponse:
-    try:
-        await session.execute(text("SELECT 1"))
-        db_status = "ok"
-        status_code = 200
-    except Exception as exc:
-        logger.exception("Database health check failed")
-        db_status = f"error: {type(exc).__name__}"
-        status_code = 503
-
-    payload: dict[str, Any] = {
-        "status": "ok" if db_status == "ok" else "degraded",
-        "db": db_status,
-        "trace_id": get_trace_id(),
-    }
-    return JSONResponse(status_code=status_code, content=payload)
+app = create_app()

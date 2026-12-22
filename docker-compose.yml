@@ -26,6 +26,7 @@ services:
       retries: 5
 
   collector-dart:
+    image: ghcr.io/wackygamestudio/stock-market-msa-core:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: core/Dockerfile
@@ -47,6 +48,7 @@ services:
     mem_limit: 128m
 
   collector-kr-news:
+    image: ghcr.io/wackygamestudio/stock-market-msa-core:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: core/Dockerfile
@@ -67,6 +69,7 @@ services:
     mem_limit: 128m
 
   batch-worker:
+    image: ghcr.io/wackygamestudio/stock-market-msa-core:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: core/Dockerfile
@@ -90,6 +93,7 @@ services:
     mem_limit: 256m
 
   processor-enricher:
+    image: ghcr.io/wackygamestudio/stock-market-msa-core:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: core/Dockerfile
@@ -110,6 +114,7 @@ services:
     mem_limit: 256m
 
   core-api:
+    image: ghcr.io/wackygamestudio/stock-market-msa-core:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: core/Dockerfile
@@ -131,6 +136,7 @@ services:
     mem_limit: 256m
 
   consumer-web:
+    image: ghcr.io/wackygamestudio/stock-market-msa-web:${IMAGE_TAG:-latest}
     build:
       context: consumers/web-monitor
       dockerfile: Dockerfile
@@ -146,6 +152,7 @@ services:
     mem_limit: 64m
 
   consumer-bot:
+    image: ghcr.io/wackygamestudio/stock-market-msa-bot:${IMAGE_TAG:-latest}
     build:
       context: consumers/alert-bot
       dockerfile: Dockerfile
