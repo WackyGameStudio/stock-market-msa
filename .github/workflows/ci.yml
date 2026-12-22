@@ -62,6 +62,9 @@ jobs:
       - name: Run unit and PostgreSQL integration tests
         run: uv run pytest -v
 
+      - name: Run EXPLAIN ANALYZE benchmark (60k rows)
+        run: uv run python -m benchmarks.run_explain_benchmark --events 60000 --queue-rows 30000 --dlq-rows 5000 --offset-depth 40000 --cleanup --markdown
+
       - name: Validate docker-compose config
         run: docker compose config -q
 
