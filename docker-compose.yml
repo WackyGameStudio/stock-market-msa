@@ -75,6 +75,7 @@ services:
       dockerfile: core/Dockerfile
     container_name: market-intel-batch-worker
     restart: unless-stopped
+    init: true
     command: ["supercronic", "/app/core/batch/crontab"]
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://market_intel:change_me_local_password@postgres:5432/market_intel}
