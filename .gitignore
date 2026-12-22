@@ -1,0 +1,45 @@
+# Internal planning, architecture, and interview notes (excluded from GitHub)
+docs/
+
+# Secrets & environment files
+apiKeys/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Local runtime & data
+data/
+logs/
+*.log
+*.sqlite
+*.sqlite3
+pgdata/
+
+# Docker local overrides
+docker-compose.override.yml
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.vs/
