@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.processor.normalizers.base import NormalizedEvent
-from core.shared.models import EntityAlias, EntityMaster
+from core.shared.models import EntityAlias, EntityMaster, UsKrGroupMap
 
 _ASCII_WORD_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
@@ -28,6 +28,13 @@ class EntityCandidate:
 class AliasCandidate:
     entity_id: int
     alias_text: str
+
+
+@dataclass(frozen=True, slots=True)
+class UsKrMapCandidate:
+    us_entity_id: int
+    kr_bt2_group_id: str
+    weight: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +66,7 @@ def match_entities_in_memory(
     event: NormalizedEvent,
     entities: Sequence[EntityCandidate],
     aliases: Sequence[AliasCandidate],
+    us_kr_maps: Sequence[UsKrMapCandidate] = (),
 ) -> list[ResolvedLink]:
     """Match an event against entity master rows and aliases deterministically."""
     best: dict[int, ResolvedLink] = {}
@@ -118,6 +126,14 @@ def match_entities_in_memory(
             group_entity_id = group_entity_by_id[entity.bt2_group_id]
             _upsert_link(best, ResolvedLink(group_entity_id, "GROUP_MAP", 0.80))
 
+    # Attach correlated KR group entities for matched US tickers/indices
+    matched_set = set(matched_ids)
+    for mapping in us_kr_maps:
+        if mapping.us_entity_id in matched_set and mapping.kr_bt2_group_id in group_entity_by_id:
+            group_entity_id = group_entity_by_id[mapping.kr_bt2_group_id]
+            confidence = round(min(0.95, 0.70 + 0.05 * max(1, min(5, mapping.weight))), 2)
+            _upsert_link(best, ResolvedLink(group_entity_id, "US_KR_MAP", confidence))
+
     return sorted(best.values(), key=lambda link: (-link.confidence, link.entity_id))
 
 
@@ -164,4 +180,18 @@ async def resolve_entities(
         AliasCandidate(entity_id=row.entity_id, alias_text=row.alias_text) for row in alias_rows
     ]
 
-    return match_entities_in_memory(event, entities, aliases)
+    map_rows = (
+        await session.execute(
+            select(UsKrGroupMap.us_entity_id, UsKrGroupMap.kr_bt2_group_id, UsKrGroupMap.weight)
+        )
+    ).all()
+    us_kr_maps = [
+        UsKrMapCandidate(
+            us_entity_id=row.us_entity_id,
+            kr_bt2_group_id=row.kr_bt2_group_id,
+            weight=row.weight,
+        )
+        for row in map_rows
+    ]
+
+    return match_entities_in_memory(event, entities, aliases, us_kr_maps)
