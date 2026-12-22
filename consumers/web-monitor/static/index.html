@@ -3,23 +3,90 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>stock-market-msa Web Monitor</title>
+  <title>Market Intel Monitor — stock-market-msa</title>
+  <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <main>
-    <h1>stock-market-msa Web Monitor</h1>
-    <p>Day 1 scaffold — API health endpoint proxied at <code>/v1/health/pipeline</code>.</p>
-    <pre id="status">Checking...</pre>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot" id="health-dot"></span>
+      <h1>Market Intel Monitor</h1>
+    </div>
+    <div class="health-bar" id="health-bar">
+      <span class="badge" id="badge-db">DB: 확인 중</span>
+      <span class="badge" id="badge-pending">PENDING: -</span>
+      <span class="badge" id="badge-dlq">DLQ: -</span>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="briefing" type="button">장전 브리핑</button>
+    <button class="tab" data-tab="live" type="button">장중 실시간 뷰 (SSE)</button>
+  </nav>
+
+  <main class="container">
+    <section id="panel-briefing" class="panel active">
+      <div class="toolbar">
+        <label for="briefing-date">거래일</label>
+        <input type="text" id="briefing-date" value="today" placeholder="YYYY-MM-DD or today" />
+        <button id="btn-load-briefing" type="button">조회</button>
+        <span class="meta" id="briefing-meta"></span>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <h2>간밤 미장 매크로 (ETF 프록시)</h2>
+          <div id="macro-list" class="stack"></div>
+        </div>
+        <div class="card">
+          <h2>미장/SEC 이슈 → 국장 그룹</h2>
+          <div id="theme-list" class="stack"></div>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <h2>전일 장마감 후 ~ 장전 핵심 DART 공시</h2>
+          <div id="dart-list" class="stack"></div>
+        </div>
+        <div class="card">
+          <h2>주요 뉴스 클러스터 (중복 묶음)</h2>
+          <div id="news-cluster-list" class="stack"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-live" class="panel">
+      <div class="toolbar">
+        <select id="filter-kind">
+          <option value="">전체</option>
+          <option value="DART_FILING">DART 공시</option>
+          <option value="KR_NEWS">국장 뉴스</option>
+          <option value="US_NEWS">미장 뉴스</option>
+          <option value="SEC_8K">SEC 8-K</option>
+          <option value="SEC_FORM4">SEC Form 4</option>
+        </select>
+        <select id="filter-importance">
+          <option value="0">전체 중요도</option>
+          <option value="60">60+</option>
+          <option value="70">70+</option>
+          <option value="80">80+</option>
+        </select>
+        <button id="btn-toggle-stream" type="button">일시정지</button>
+        <span class="meta" id="sse-status">SSE 대기 중</span>
+      </div>
+
+      <div class="toolbar search-bar">
+        <input type="text" id="entity-query" placeholder="종목코드 / 이름 / 별칭 검색 (예: 005930, 삼전)" />
+        <button id="btn-resolve" type="button">검색</button>
+        <span class="meta" id="resolve-result"></span>
+      </div>
+
+      <div id="live-feed" class="stack"></div>
+      <div class="more-row">
+        <button id="btn-load-more" type="button" hidden>이전 이벤트 더보기</button>
+      </div>
+    </section>
   </main>
-  <script>
-    fetch("/v1/health/pipeline")
-      .then((res) => res.json())
-      .then((data) => {
-        document.getElementById("status").textContent = JSON.stringify(data, null, 2);
-      })
-      .catch((err) => {
-        document.getElementById("status").textContent = String(err);
-      });
-  </script>
+
+  <script src="/app.js"></script>
 </body>
 </html>

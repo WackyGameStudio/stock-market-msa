@@ -1,0 +1,126 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ghcr.io/wackygamestudio/stock-market-msa
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    outputs:
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute short SHA tag
+        id: meta
+        run: echo "short_sha=sha-$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push core image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: core/Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE_PREFIX }}-core:${{ steps.meta.outputs.short_sha }}
+            ${{ env.IMAGE_PREFIX }}-core:latest
+
+      - name: Build and push web-monitor image
+        uses: docker/build-push-action@v6
+        with:
+          context: consumers/web-monitor
+          file: consumers/web-monitor/Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE_PREFIX }}-web:${{ steps.meta.outputs.short_sha }}
+            ${{ env.IMAGE_PREFIX }}-web:latest
+
+      - name: Build and push alert-bot image
+        uses: docker/build-push-action@v6
+        with:
+          context: consumers/alert-bot
+          file: consumers/alert-bot/Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE_PREFIX }}-bot:${{ steps.meta.outputs.short_sha }}
+            ${{ env.IMAGE_PREFIX }}-bot:latest
+
+  deploy-n100:
+    needs: build-and-push
+    if: github.event_name == 'workflow_dispatch' || vars.N100_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Connect to Tailscale (ephemeral OAuth)
+        uses: tailscale/github-action@v3
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+
+      - name: Deploy to N100 via SSH with healthcheck gate and rollback
+        env:
+          N100_HOST: ${{ secrets.N100_HOST }}
+          N100_USER: ${{ secrets.N100_USER }}
+          N100_SSH_KEY: ${{ secrets.N100_SSH_KEY }}
+          DEPLOY_DIR: ${{ vars.N100_DEPLOY_DIR || '/opt/stock-market-msa' }}
+          TARGET_TAG: ${{ needs.build-and-push.outputs.short_sha }}
+        run: |
+          mkdir -p ~/.ssh
+          echo "$N100_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H "$N100_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+
+          ssh -o StrictHostKeyChecking=accept-new "$N100_USER@$N100_HOST" bash -s <<EOF
+          set -euo pipefail
+          cd "$DEPLOY_DIR"
+
+          PREV_TAG=\$(docker inspect --format='{{index (split .Config.Image ":") 1}}' market-intel-core-api 2>/dev/null || echo "")
+          echo "PREV_TAG=\$PREV_TAG -> TARGET_TAG=$TARGET_TAG"
+
+          export IMAGE_TAG="$TARGET_TAG"
+          docker compose pull
+          docker compose up -d postgres --wait
+          docker compose run --rm --no-deps core-api alembic upgrade head
+          docker compose --profile consumers up -d --remove-orphans
+
+          BIND_IP=\$(grep -E '^TAILSCALE_BIND_IP=' .env 2>/dev/null | cut -d= -f2 || true)
+          HEALTH_URL="http://\${BIND_IP:-127.0.0.1}:8000/v1/health/pipeline"
+
+          for i in \$(seq 1 10); do
+            if curl -fsS "\$HEALTH_URL" >/dev/null; then
+              echo "Healthcheck PASSED on attempt \$i (\$HEALTH_URL)"
+              exit 0
+            fi
+            sleep 3
+          done
+
+          echo "Healthcheck FAILED! Attempting rollback to \$PREV_TAG"
+          if [ -n "\$PREV_TAG" ]; then
+            export IMAGE_TAG="\$PREV_TAG"
+            docker compose --profile consumers up -d --remove-orphans
+          fi
+          exit 1
+          EOF
