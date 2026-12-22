@@ -1,0 +1,110 @@
+import hashlib
+import re
+from datetime import timedelta
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.processor.normalizers.base import NormalizedEvent
+from core.shared.models import MarketEvent
+
+_BRACKET_TAG_RE = re.compile(r"\[[^\]]{1,12}\]|\([^)]{1,12}\)")
+_NON_ALNUM_KO_RE = re.compile(r"[^0-9A-Za-z가-힣\s]")
+_WHITESPACE_RE = re.compile(r"\s+")
+
+
+def normalize_title_for_dedup(title: str) -> str:
+    without_tags = _BRACKET_TAG_RE.sub(" ", title)
+    cleaned = _NON_ALNUM_KO_RE.sub(" ", without_tags).lower()
+    return _WHITESPACE_RE.sub(" ", cleaned).strip()
+
+
+def _feature_set(normalized: str) -> set[str]:
+    tokens = [tok for tok in normalized.split() if len(tok) >= 2]
+    features = set(tokens)
+    compact = normalized.replace(" ", "")
+    if len(compact) >= 2:
+        features.update(compact[i : i + 2] for i in range(len(compact) - 1))
+    elif compact:
+        features.add(compact)
+    return features
+
+
+def compute_title_similarity(title_a: str, title_b: str) -> float:
+    norm_a = normalize_title_for_dedup(title_a)
+    norm_b = normalize_title_for_dedup(title_b)
+    if not norm_a or not norm_b:
+        return 0.0
+    if norm_a == norm_b:
+        return 1.0
+
+    set_a = _feature_set(norm_a)
+    set_b = _feature_set(norm_b)
+    if not set_a or not set_b:
+        return 0.0
+
+    intersection = len(set_a & set_b)
+    union = len(set_a | set_b)
+    return intersection / union if union else 0.0
+
+
+def make_cluster_id(event: NormalizedEvent) -> str:
+    base = normalize_title_for_dedup(event.base_title or event.title)
+    key = f"{event.event_kind}|{event.published_at.date().isoformat()}|{base}"
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+
+
+async def resolve_dedup_cluster(
+    session: AsyncSession,
+    event: NormalizedEvent,
+    *,
+    window_hours: int = 6,
+    threshold: float = 0.65,
+) -> tuple[str, bool]:
+    """Return (dedup_cluster_id, is_cluster_primary) for an event.
+
+    Excludes the event's own (source, source_event_id) so replays stay idempotent.
+    """
+    existing_cluster = await session.execute(
+        select(MarketEvent.dedup_cluster_id, MarketEvent.is_cluster_primary).where(
+            MarketEvent.source == event.source,
+            MarketEvent.source_event_id == event.source_event_id,
+        )
+    )
+    existing_row = existing_cluster.first()
+    if existing_row is not None and existing_row.dedup_cluster_id:
+        return str(existing_row.dedup_cluster_id), bool(existing_row.is_cluster_primary)
+
+    # DART disclosures are distinct official filings; avoid collapsing distinct filings.
+    if event.event_kind == "DART_FILING":
+        return make_cluster_id(event), True
+
+    window_start = event.published_at - timedelta(hours=window_hours)
+    window_end = event.published_at + timedelta(hours=window_hours)
+
+    stmt = (
+        select(MarketEvent.dedup_cluster_id, MarketEvent.title)
+        .where(
+            MarketEvent.event_kind == event.event_kind,
+            MarketEvent.is_cluster_primary.is_(True),
+            MarketEvent.published_at >= window_start,
+            MarketEvent.published_at <= window_end,
+            MarketEvent.dedup_cluster_id.is_not(None),
+        )
+        .order_by(MarketEvent.published_at.desc(), MarketEvent.id.desc())
+        .limit(200)
+    )
+    candidates = (await session.execute(stmt)).all()
+
+    best_cluster: str | None = None
+    best_score = 0.0
+    for cluster_id, candidate_title in candidates:
+        score = compute_title_similarity(event.title, candidate_title)
+        if score > best_score:
+            best_score = score
+            best_cluster = cluster_id
+
+    if best_cluster is not None and best_score >= threshold:
+        return str(best_cluster), False
+
+    return make_cluster_id(event), True
