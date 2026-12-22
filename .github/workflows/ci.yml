@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: market_intel
+          POSTGRES_USER: market_intel
+          POSTGRES_PASSWORD: ci_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U market_intel -d market_intel"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      DATABASE_URL: postgresql+asyncpg://market_intel:ci_test_password@127.0.0.1:5432/market_intel
+      RUN_PG_INTEGRATION: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.6.14"
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --dev --python 3.12
+
+      - name: Lint with ruff
+        run: uv run ruff check .
+
+      - name: Format check with ruff
+        run: uv run ruff format --check .
+
+      - name: Verify Alembic migration roundtrip
+        run: |
+          uv run alembic upgrade head
+          uv run alembic downgrade base
+          uv run alembic upgrade head
+
+      - name: Run unit and PostgreSQL integration tests
+        run: uv run pytest -v
+
+      - name: Validate docker-compose config
+        run: docker compose config -q
+
+      - name: Build Docker images
+        run: |
+          docker build -f core/Dockerfile -t stock-market-msa-core:ci .
+          docker build -f consumers/web-monitor/Dockerfile -t stock-market-msa-web:ci consumers/web-monitor
+          docker build -f consumers/alert-bot/Dockerfile -t stock-market-msa-bot:ci consumers/alert-bot

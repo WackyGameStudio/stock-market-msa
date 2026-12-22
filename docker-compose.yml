@@ -1,0 +1,178 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: market-intel-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-market_intel}
+      POSTGRES_USER: ${POSTGRES_USER:-market_intel}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_local_password}
+      TZ: ${TZ:-Asia/Seoul}
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_buffers=256MB"
+    ports:
+      - "127.0.0.1:55433:5432"
+    volumes:
+      - market_intel_pgdata:/var/lib/postgresql/data
+    networks:
+      - db-net
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-market_intel} -d ${POSTGRES_DB:-market_intel}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  collector-dart:
+    build:
+      context: .
+      dockerfile: core/Dockerfile
+    container_name: market-intel-collector-dart
+    restart: unless-stopped
+    command: ["python", "-m", "core.collectors.dart"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://market_intel:change_me_local_password@postgres:5432/market_intel}
+      OPENDART_API_KEY: ${OPENDART_API_KEY:-}
+      DART_POLL_INTERVAL_SECONDS: ${DART_POLL_INTERVAL_SECONDS:-25}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      TZ: ${TZ:-Asia/Seoul}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - db-net
+      - egress-net
+    mem_limit: 128m
+
+  collector-kr-news:
+    build:
+      context: .
+      dockerfile: core/Dockerfile
+    container_name: market-intel-collector-kr-news
+    restart: unless-stopped
+    command: ["python", "-m", "core.collectors.kr_news"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://market_intel:change_me_local_password@postgres:5432/market_intel}
+      KR_NEWS_POLL_INTERVAL_SECONDS: ${KR_NEWS_POLL_INTERVAL_SECONDS:-45}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      TZ: ${TZ:-Asia/Seoul}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - db-net
+      - egress-net
+    mem_limit: 128m
+
+  batch-worker:
+    build:
+      context: .
+      dockerfile: core/Dockerfile
+    container_name: market-intel-batch-worker
+    restart: unless-stopped
+    command: ["supercronic", "/app/core/batch/crontab"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://market_intel:change_me_local_password@postgres:5432/market_intel}
+      OPENDART_API_KEY: ${OPENDART_API_KEY:-}
+      FINNHUB_API_KEY: ${FINNHUB_API_KEY:-}
+      SEC_EDGAR_USER_AGENT: ${SEC_EDGAR_USER_AGENT:-stock-market-msa contact@example.com}
+      TAXONOMY_GROUPS_PATH: ${TAXONOMY_GROUPS_PATH:-/data/taxonomy/stock_groups.json}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      TZ: ${TZ:-Asia/Seoul}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - db-net
+      - egress-net
+    mem_limit: 256m
+
+  processor-enricher:
+    build:
+      context: .
+      dockerfile: core/Dockerfile
+    container_name: market-intel-processor-enricher
+    restart: unless-stopped
+    command: ["python", "-m", "core.processor.worker"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://market_intel:change_me_local_password@postgres:5432/market_intel}
+      PROCESSOR_SOURCES: ${PROCESSOR_SOURCES:-ALL}
+      PROCESSOR_POLL_INTERVAL_SECONDS: ${PROCESSOR_POLL_INTERVAL_SECONDS:-1.0}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      TZ: ${TZ:-Asia/Seoul}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - db-net
+    mem_limit: 256m
+
+  core-api:
+    build:
+      context: .
+      dockerfile: core/Dockerfile
+    container_name: market-intel-core-api
+    restart: unless-stopped
+    command: ["uvicorn", "core.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://market_intel:change_me_local_password@postgres:5432/market_intel}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      TZ: ${TZ:-Asia/Seoul}
+    ports:
+      - "${TAILSCALE_BIND_IP:-127.0.0.1}:8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - db-net
+      - edge-net
+    mem_limit: 256m
+
+  consumer-web:
+    build:
+      context: consumers/web-monitor
+      dockerfile: Dockerfile
+    container_name: market-intel-consumer-web
+    restart: unless-stopped
+    profiles: ["consumers"]
+    ports:
+      - "${TAILSCALE_BIND_IP:-127.0.0.1}:8080:80"
+    depends_on:
+      - core-api
+    networks:
+      - edge-net
+    mem_limit: 64m
+
+  consumer-bot:
+    build:
+      context: consumers/alert-bot
+      dockerfile: Dockerfile
+    container_name: market-intel-consumer-bot
+    restart: unless-stopped
+    profiles: ["consumers"]
+    environment:
+      CORE_API_URL: ${CORE_API_URL:-http://core-api:8000}
+      ALERT_CHANNEL: ${ALERT_CHANNEL:-console}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      TZ: ${TZ:-Asia/Seoul}
+    depends_on:
+      - core-api
+    networks:
+      - edge-net
+    mem_limit: 96m
+
+networks:
+  db-net:
+    internal: true
+  egress-net:
+    driver: bridge
+  edge-net:
+    driver: bridge
+
+volumes:
+  market_intel_pgdata:
