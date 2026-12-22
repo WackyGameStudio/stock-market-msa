@@ -77,7 +77,12 @@ The platform enforces strict separation between **data infrastructure (`core/`)*
 
 Full `EXPLAIN (ANALYZE, BUFFERS)` execution plans on **60,000 events / 30,000 queue rows / 5,000 DLQ rows** are documented in [QUERY_OPTIMIZATION.md](./QUERY_OPTIMIZATION.md).
 
-<!-- BENCHMARK_SUMMARY_PLACEHOLDER -->
+| Benchmark (PostgreSQL 16, CI `ubuntu-latest`) | Baseline | Optimized | Speedup |
+|---|---:|---:|---:|
+| Deep Pagination (`OFFSET 29990` vs Keyset partial idx) | 6.090 ms (`1,352` hits) | **0.092 ms** (`4` hits) | **66.2×** |
+| Stock Timeline Join (`Seq Scan` vs composite DESC idx) | 14.461 ms (`2,205` hits) | **0.120 ms** (`106` hits) | **120.5×** |
+| Queue `PENDING` Scan (`Seq Scan` vs partial idx) | 2.770 ms (`518` hits) | **0.196 ms** (`151` hits) | **14.1×** |
+| DLQ Unprocessed Scan (`Seq Scan` vs partial idx) | 0.475 ms (`77` hits) | **0.040 ms** (`16` hits) | **11.9×** |
 
 ## CI/CD & Security
 
