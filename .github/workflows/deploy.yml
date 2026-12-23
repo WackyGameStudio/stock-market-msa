@@ -103,7 +103,7 @@ jobs:
           export IMAGE_TAG="$TARGET_TAG"
           docker compose --profile consumers pull
           docker compose up -d postgres --wait
-          docker compose run --rm --no-deps core-api alembic upgrade head
+          docker compose run --rm -T --no-deps core-api alembic upgrade head < /dev/null
           docker compose --profile consumers up -d --remove-orphans
 
           BIND_IP=\$(grep -E '^TAILSCALE_BIND_IP=' .env 2>/dev/null | cut -d= -f2 || true)
