@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.batch.source_status import CollectionMetrics, record_source_poll_status
 from core.collectors.queue_writer import RawQueueRecord, enqueue_raw_events
 from core.shared.config import get_settings
 from core.shared.db import create_engine, create_session_factory
@@ -99,9 +100,37 @@ async def poll_once(
     trace_id = str(uuid4())
     set_trace_id(trace_id)
 
-    items = await fetch_dart_disclosures(client, key, date_str)
+    try:
+        items = await fetch_dart_disclosures(client, key, date_str)
+    except Exception as exc:
+        await record_source_poll_status(
+            session,
+            "dart",
+            CollectionMetrics(
+                requests_total=1,
+                requests_succeeded=0,
+                requests_failed=1,
+                source_items_returned=0,
+                rows_inserted=0,
+                last_error=f"{type(exc).__name__}: {exc}"[:500],
+            ),
+        )
+        await session.commit()
+        raise
+
     records = build_dart_records(items)
     inserted = await enqueue_raw_events(session, records)
+    await record_source_poll_status(
+        session,
+        "dart",
+        CollectionMetrics(
+            requests_total=1,
+            requests_succeeded=1,
+            requests_failed=0,
+            source_items_returned=len(items),
+            rows_inserted=inserted,
+        ),
+    )
     await session.commit()
 
     logger.info(

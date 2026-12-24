@@ -137,3 +137,30 @@ button:hover { border-color: var(--accent); }
 .chip.corr { background: rgba(245, 158, 11, 0.18); color: var(--warn); }
 .more-row { text-align: center; margin-top: 14px; }
 .search-bar input { min-width: 260px; }
+.narrow { width: 82px; }
+.wide { min-width: 280px; }
+.section-gap { margin-bottom: 14px; }
+.section-gap-sm { margin-bottom: 8px; }
+.inline-check { display: inline-flex; align-items: center; gap: 4px; font-size: 0.85rem; color: var(--muted); }
+.clickable { cursor: pointer; border: 1px solid rgba(56, 189, 248, 0.35); }
+.clickable:hover { background: rgba(56, 189, 248, 0.25); }
+.prov-box { margin-top: 6px; font-size: 0.75rem; color: var(--muted); }
+.prov-box summary { cursor: pointer; }
+.prov-pre {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  overflow-x: auto;
+  margin: 4px 0 0;
+}
+.banner {
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid var(--warn);
+  color: var(--warn);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  font-size: 0.85rem;
+}
+.err-text { color: var(--err); }

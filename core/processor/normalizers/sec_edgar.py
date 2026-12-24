@@ -149,6 +149,8 @@ class SecEdgarNormalizer:
                 "form": form,
                 "items": items,
                 "accession_number": accession,
+                "source_filing_date": filing_date,
+                "published_at_precision": "date_only",
                 "trace_id": str(trace_id),
                 "raw_queue_id": raw_queue_id,
             },

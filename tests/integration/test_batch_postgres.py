@@ -110,6 +110,10 @@ async def test_sync_master_sec_mapping_and_idempotent_briefing() -> None:
                     ),
                 ],
             )
+            # Pin ingested_at before target_date 08:30 KST cutoff (independent of wall clock).
+            await session.execute(
+                text("UPDATE raw_ingest_queue SET ingested_at = '2026-12-23T22:00:00+00:00'")
+            )
         async with factory() as session, session.begin():
             stats = await process_one_batch(session, batch_size=20)
             assert stats == {"claimed": 2, "done": 2, "failed": 0}

@@ -39,10 +39,16 @@ def test_web_monitor_nginx_and_static_assets() -> None:
     js = (WEB_MONITOR_DIR / "static" / "app.js").read_text(encoding="utf-8")
     assert "panel-briefing" in html
     assert "panel-live" in html
+    assert "panel-stock" in html
+    assert "panel-ops" in html
     assert "/v1/briefings/premarket/" in js
     assert "/v1/events/stream" in js
     assert "/v1/health/pipeline" in js
     assert "/v1/entities/resolve" in js
+    assert "/insiders" in js
+    assert "/institutions" in js
+    assert "/v1/ops/dlq" in js
+    assert "resync_required" in js
 
 
 async def test_alert_bot_channels_and_sse_parser(monkeypatch: pytest.MonkeyPatch) -> None:

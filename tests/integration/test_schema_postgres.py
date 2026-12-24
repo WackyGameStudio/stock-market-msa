@@ -41,8 +41,15 @@ async def test_pg_trgm_tables_and_indexes_exist() -> None:
                 "market_events",
                 "event_entity_links",
                 "premarket_briefings",
+                "premarket_briefing_snapshots",
                 "batch_job_runs",
+                "source_poll_status",
                 "dlq_events",
+                "insider_transactions",
+                "institutional_holdings",
+                "watchlists",
+                "watchlist_items",
+                "research_reports",
             }
 
             indexes = set(
@@ -53,14 +60,23 @@ async def test_pg_trgm_tables_and_indexes_exist() -> None:
                 ).all()
             )
             for required_idx in (
+                "uq_entity_master_cusip",
                 "ix_raw_ingest_queue_pending",
                 "ix_raw_ingest_queue_processing_lease",
                 "ix_market_events_primary_published_id_desc",
+                "ix_market_events_dart_corp_code",
+                "uq_market_events_publish_seq",
                 "ix_market_events_title_trgm",
                 "ix_market_events_importance_tags_gin",
                 "ix_event_entity_links_entity_published_event_desc",
                 "uq_batch_job_runs_running",
                 "ix_dlq_events_unprocessed_created_desc",
+                "ix_insider_transactions_ticker_filing_desc",
+                "ix_insider_transactions_entity_avail_desc",
+                "ix_institutional_holdings_ticker_period_desc",
+                "ix_institutional_holdings_cusip_avail_desc",
+                "ix_institutional_holdings_inst_period",
+                "ix_research_reports_kind_subject_created_desc",
             ):
                 assert required_idx in indexes
     finally:

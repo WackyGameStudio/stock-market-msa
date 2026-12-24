@@ -253,7 +253,8 @@ async def run_benchmarks(
     target_entity_id: int,
     offset_depth: int,
 ) -> list[QueryPlanResult]:
-    # Pick a realistic cursor anchor near the deep page offset
+    # Pick the exact row immediately BEFORE OFFSET :depth so OFFSET and Keyset return identical IDs.
+    anchor_offset = max(0, offset_depth - 1) if offset_depth > 0 else 0
     anchor = (
         await session.execute(
             text(
@@ -265,7 +266,7 @@ async def run_benchmarks(
                 OFFSET :depth LIMIT 1
                 """
             ),
-            {"depth": max(0, offset_depth)},
+            {"depth": anchor_offset},
         )
     ).first()
     assert anchor is not None, "Benchmark dataset is empty"
@@ -285,6 +286,19 @@ async def run_benchmarks(
         "AND (published_at, id) < (:cursor_dt, :cursor_id) "
         "ORDER BY published_at DESC, id DESC LIMIT 30"
     )
+    if offset_depth > 0:
+        offset_ids = list((await session.scalars(text(offset_sql))).all())
+        keyset_ids = list(
+            (
+                await session.scalars(
+                    text(keyset_sql),
+                    {"cursor_dt": cursor_dt, "cursor_id": cursor_id},
+                )
+            ).all()
+        )
+        assert offset_ids == keyset_ids, (
+            f"OFFSET/Keyset mismatch: offset={offset_ids[:5]} keyset={keyset_ids[:5]}"
+        )
     results.append(
         await _explain(
             session, name="1. Pagination", variant=f"OFFSET {offset_depth}", sql=offset_sql
@@ -391,6 +405,37 @@ async def run_benchmarks(
             name="4b. DLQ Unprocessed",
             variant="Partial Index",
             sql=dlq_sql,
+        )
+    )
+
+    # 5. Real API /v1/events/live query (= true literal matches partial index)
+    real_live_sql = (
+        "SELECT id, title, published_at FROM market_events "
+        "WHERE is_cluster_primary = true "
+        "ORDER BY published_at DESC, id DESC LIMIT 30"
+    )
+    results.append(
+        await _explain(
+            session,
+            name="5. Real API /events/live",
+            variant="= true (partial idx)",
+            sql=real_live_sql,
+        )
+    )
+
+    # 6. Real API /v1/stocks/{code}/timeline leg 1 (no DISTINCT, no Incremental Sort)
+    real_tl_sql = (
+        "SELECT event_id, published_at FROM event_entity_links "
+        "WHERE entity_id = :entity_id "
+        "ORDER BY published_at DESC, event_id DESC LIMIT 30"
+    )
+    results.append(
+        await _explain(
+            session,
+            name="6. Real API /stocks/timeline",
+            variant="Leg 1 Index Only Scan",
+            sql=real_tl_sql,
+            params={"entity_id": target_entity_id},
         )
     )
     return results

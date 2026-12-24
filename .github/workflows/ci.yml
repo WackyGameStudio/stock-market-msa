@@ -73,3 +73,4 @@ jobs:
           docker build -f core/Dockerfile -t stock-market-msa-core:ci .
           docker build -f consumers/web-monitor/Dockerfile -t stock-market-msa-web:ci consumers/web-monitor
           docker build -f consumers/alert-bot/Dockerfile -t stock-market-msa-bot:ci consumers/alert-bot
+          docker build -f consumers/mcp-server/Dockerfile -t stock-market-msa-mcp:ci consumers/mcp-server

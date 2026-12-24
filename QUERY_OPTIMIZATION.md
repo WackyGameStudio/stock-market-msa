@@ -230,3 +230,16 @@ Limit  (cost=0.14..3.04 rows=20 width=24) (actual time=0.017..0.025 rows=20 loop
 Planning Time: 0.030 ms
 Execution Time: 0.040 ms
 ```
+
+## Real API Query Verification (PostgreSQL 18 — Local Verification)
+
+After aligning API filters (`is_cluster_primary = true` instead of `IS TRUE`), rewriting `/v1/stocks/{code}/timeline` into a 2-leg indexed Top-N merge (removing `OR` + `DISTINCT` + `Incremental Sort`), and fixing the OFFSET/Keyset benchmark anchor off-by-one (`OFFSET :depth - 1`), the actual API SQL patterns were re-measured on a local temporary PostgreSQL 18 cluster (**20,000 events | 10,000 queue | 2,000 DLQ** — distinct environment from the PG 16 CI baseline above):
+
+| Query | Scan Type | Planning (ms) | Execution (ms) | Buffers |
+|---|---|---:|---:|---|
+| `5. Real API /v1/events/live (= true)` | `Index Scan using ix_market_events_primary_published_id_desc` | 0.059 | **0.016** | `shared hit=4` (no Filter, no Sort) |
+| `6. Real API /v1/stocks/{code}/timeline (Leg 1)` | `Index Only Scan using ix_event_entity_links_entity_published_event_desc` | 0.043 | **0.026** | `shared hit=15` (no DISTINCT, no `Incremental Sort`) |
+
+> **OFFSET / Keyset Result Equivalence**: `benchmarks/run_explain_benchmark.py` now asserts `offset_ids == keyset_ids` on every run to guarantee page boundaries match exactly.
+>
+> **Note**: CI PostgreSQL 16 numbers should be refreshed on the next GitHub Actions run after pushing these changes.

@@ -67,6 +67,16 @@ jobs:
             ${{ env.IMAGE_PREFIX }}-bot:${{ steps.meta.outputs.short_sha }}
             ${{ env.IMAGE_PREFIX }}-bot:latest
 
+      - name: Build and push mcp-server image
+        uses: docker/build-push-action@v7
+        with:
+          context: consumers/mcp-server
+          file: consumers/mcp-server/Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE_PREFIX }}-mcp:${{ steps.meta.outputs.short_sha }}
+            ${{ env.IMAGE_PREFIX }}-mcp:latest
+
   deploy-n100:
     needs: build-and-push
     if: github.event_name == 'workflow_dispatch' || vars.N100_DEPLOY_ENABLED == 'true'

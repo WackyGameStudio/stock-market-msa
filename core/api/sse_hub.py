@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import logging
+from dataclasses import dataclass
 
 import asyncpg
 
@@ -9,27 +10,49 @@ logger = logging.getLogger(__name__)
 MARKET_EVENTS_CHANNEL = "market_events_ch"
 
 
+@dataclass(slots=True)
+class SubscriberState:
+    queue: asyncio.Queue[int]
+    overflowed: bool = False
+
+
 class EventStreamHub:
     """Single PostgreSQL LISTEN listener fanning out event IDs to SSE subscribers."""
 
-    def __init__(self, database_url: str, channel: str = MARKET_EVENTS_CHANNEL) -> None:
+    def __init__(
+        self,
+        database_url: str,
+        channel: str = MARKET_EVENTS_CHANNEL,
+        *,
+        max_queue_size: int = 256,
+    ) -> None:
         self._dsn = database_url.replace("postgresql+asyncpg://", "postgresql://")
         self._channel = channel
-        self._subscribers: set[asyncio.Queue[int]] = set()
+        self._max_queue_size = max_queue_size
+        self._subscribers: dict[asyncio.Queue[int], SubscriberState] = {}
         self._stop_event = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
 
     def subscribe(self) -> asyncio.Queue[int]:
-        queue: asyncio.Queue[int] = asyncio.Queue(maxsize=256)
-        self._subscribers.add(queue)
+        queue: asyncio.Queue[int] = asyncio.Queue(maxsize=self._max_queue_size)
+        self._subscribers[queue] = SubscriberState(queue=queue, overflowed=False)
         return queue
 
     def unsubscribe(self, queue: asyncio.Queue[int]) -> None:
-        self._subscribers.discard(queue)
+        self._subscribers.pop(queue, None)
+
+    def consume_overflow(self, queue: asyncio.Queue[int]) -> bool:
+        state = self._subscribers.get(queue)
+        if state is None or not state.overflowed:
+            return False
+        state.overflowed = False
+        return True
 
     def publish(self, event_id: int) -> None:
-        for queue in tuple(self._subscribers):
+        for state in tuple(self._subscribers.values()):
+            queue = state.queue
             if queue.full():
+                state.overflowed = True
                 with contextlib.suppress(asyncio.QueueEmpty):
                     queue.get_nowait()
             with contextlib.suppress(asyncio.QueueFull):

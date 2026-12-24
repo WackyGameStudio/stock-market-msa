@@ -11,7 +11,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     TZ=Asia/Seoul
 
 WORKDIR /app
-COPY channels.py main.py ./
+COPY channels.py commands.py main.py ./
 RUN chown -R botuser:botuser /app
 
 USER botuser

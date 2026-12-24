@@ -1,5 +1,6 @@
 import logging
 import os
+from typing import Any
 
 import httpx
 
@@ -51,6 +52,26 @@ async def send_discord(
     for part in chunk_message(text, max_length=DISCORD_MAX_LEN):
         resp = await client.post(webhook_url, json={"content": part}, timeout=10.0)
         resp.raise_for_status()
+
+
+async def poll_telegram_updates(
+    client: httpx.AsyncClient,
+    *,
+    token: str,
+    offset: int | None = None,
+    timeout: int = 20,
+) -> list[dict[str, Any]]:
+    url = f"https://api.telegram.org/bot{token}/getUpdates"
+    params: dict[str, Any] = {"timeout": timeout, "allowed_updates": '["message"]'}
+    if offset is not None:
+        params["offset"] = offset
+    resp = await client.get(url, params=params, timeout=float(timeout + 10))
+    resp.raise_for_status()
+    payload = resp.json()
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        return []
+    result = payload.get("result")
+    return result if isinstance(result, list) else []
 
 
 async def send_alert(

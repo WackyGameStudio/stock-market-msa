@@ -3,17 +3,18 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Market Intel Monitor — stock-market-msa</title>
+  <title>Market Intel Control Tower — stock-market-msa</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="dot" id="health-dot"></span>
-      <h1>Market Intel Monitor</h1>
+      <h1>Market Intel Control Tower</h1>
     </div>
     <div class="health-bar" id="health-bar">
       <span class="badge" id="badge-db">DB: 확인 중</span>
+      <span class="badge" id="badge-dq">DQ: -</span>
       <span class="badge" id="badge-pending">PENDING: -</span>
       <span class="badge" id="badge-dlq">DLQ: -</span>
     </div>
@@ -22,6 +23,8 @@
   <nav class="tabs" role="tablist">
     <button class="tab active" data-tab="briefing" type="button">장전 브리핑</button>
     <button class="tab" data-tab="live" type="button">장중 실시간 뷰 (SSE)</button>
+    <button class="tab" data-tab="stock" type="button">종목 통합 타임라인</button>
+    <button class="tab" data-tab="ops" type="button">파이프라인 관측 (Ops)</button>
   </nav>
 
   <main class="container">
@@ -29,6 +32,8 @@
       <div class="toolbar">
         <label for="briefing-date">거래일</label>
         <input type="text" id="briefing-date" value="today" placeholder="YYYY-MM-DD or today" />
+        <label for="briefing-version">버전</label>
+        <input type="number" id="briefing-version" min="1" placeholder="최신" class="narrow" />
         <button id="btn-load-briefing" type="button">조회</button>
         <span class="meta" id="briefing-meta"></span>
       </div>
@@ -55,6 +60,7 @@
     </section>
 
     <section id="panel-live" class="panel">
+      <div id="resync-banner" class="banner" hidden></div>
       <div class="toolbar">
         <select id="filter-kind">
           <option value="">전체</option>
@@ -63,6 +69,7 @@
           <option value="US_NEWS">미장 뉴스</option>
           <option value="SEC_8K">SEC 8-K</option>
           <option value="SEC_FORM4">SEC Form 4</option>
+          <option value="SEC_13F">SEC 13F</option>
         </select>
         <select id="filter-importance">
           <option value="0">전체 중요도</option>
@@ -70,12 +77,16 @@
           <option value="70">70+</option>
           <option value="80">80+</option>
         </select>
+        <label class="inline-check">
+          <input type="checkbox" id="filter-include-dups" />
+          중복 포함
+        </label>
         <button id="btn-toggle-stream" type="button">일시정지</button>
         <span class="meta" id="sse-status">SSE 대기 중</span>
       </div>
 
       <div class="toolbar search-bar">
-        <input type="text" id="entity-query" placeholder="종목코드 / 이름 / 별칭 검색 (예: 005930, 삼전)" />
+        <input type="text" id="entity-query" placeholder="종목코드 / 이름 / 별칭 검색 (예: 005930, 삼전, AAPL, MSFT)" />
         <button id="btn-resolve" type="button">검색</button>
         <span class="meta" id="resolve-result"></span>
       </div>
@@ -83,6 +94,51 @@
       <div id="live-feed" class="stack"></div>
       <div class="more-row">
         <button id="btn-load-more" type="button" hidden>이전 이벤트 더보기</button>
+      </div>
+    </section>
+
+    <section id="panel-stock" class="panel">
+      <div class="toolbar search-bar">
+        <input type="text" id="stock-code-input" value="AAPL" placeholder="KR 005930 / US AAPL, NVDA, MSFT" />
+        <input type="text" id="stock-asof-input" placeholder="as_of ISO (선택: 2026-12-21T01:00:00Z)" class="wide" />
+        <button id="btn-load-stock" type="button">통합 조회</button>
+        <span class="meta" id="stock-meta"></span>
+      </div>
+      <div class="card section-gap">
+        <h2>종목 통합 타임라인 (직접 이벤트 + 연관 US/SEC 그룹)</h2>
+        <div id="stock-timeline-list" class="stack"></div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <h2>SEC Form 4 / 4/A 내부자 거래</h2>
+          <div class="meta section-gap-sm" id="insider-summary"></div>
+          <div id="insider-list" class="stack"></div>
+        </div>
+        <div class="card">
+          <h2>SEC 13F-HR / A 기관 보유 변동</h2>
+          <div id="institution-list" class="stack"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-ops" class="panel">
+      <div class="toolbar">
+        <button id="btn-refresh-ops" type="button">관측 지표 새로고침</button>
+        <span class="meta" id="ops-meta"></span>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <h2>소스별 수집 상태 (SourcePollStatus)</h2>
+          <div id="ops-sources-list" class="stack"></div>
+        </div>
+        <div class="card">
+          <h2>최근 배치 실행 이력 (batch_job_runs)</h2>
+          <div id="ops-batches-list" class="stack"></div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>미처리 DLQ 이벤트 (/v1/ops/dlq)</h2>
+        <div id="ops-dlq-list" class="stack"></div>
       </div>
     </section>
   </main>
