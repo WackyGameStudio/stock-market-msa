@@ -91,6 +91,8 @@ services:
       DQ_BRIEFING_SNAPSHOTS_RETENTION_DAYS: ${DQ_BRIEFING_SNAPSHOTS_RETENTION_DAYS:-365}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       TZ: ${TZ:-Asia/Seoul}
+    volumes:
+      - ./data/taxonomy:/data/taxonomy:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -205,7 +207,7 @@ services:
     stdin_open: true
     environment:
       CORE_API_URL: ${CORE_API_URL:-http://core-api:8000}
-      MCP_TRANSPORT: ${MCP_TRANSPORT:-stdio}
+      MCP_TRANSPORT: ${MCP_TRANSPORT:-http}
       MCP_API_KEY: ${MCP_API_KEY:-}
       MCP_ENTITLEMENT_TIER: ${MCP_ENTITLEMENT_TIER:-standard}
       TZ: ${TZ:-Asia/Seoul}

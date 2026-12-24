@@ -387,12 +387,18 @@
         btn.type = "button";
         btn.addEventListener("click", async () => {
           btn.disabled = true;
-          const res = await fetch(`/v1/ops/dlq/${d.id}/reprocess`, { method: "POST" });
+          const tokenEl = document.getElementById("ops-admin-token");
+          const opsToken = tokenEl ? tokenEl.value.trim() : "";
+          const headers = opsToken ? { "X-Ops-Token": opsToken } : {};
+          const res = await fetch(`/v1/ops/dlq/${d.id}/reprocess`, {
+            method: "POST",
+            headers,
+          });
           if (res.ok) {
             loadOps();
           } else {
             btn.disabled = false;
-            btn.textContent = "재처리 실패";
+            btn.textContent = res.status === 403 ? "403 토큰 필요" : `재처리 실패 (${res.status})`;
           }
         });
         box.append(btn);

@@ -26,6 +26,10 @@ def chunk_message(text: str, max_length: int = DISCORD_MAX_LEN) -> list[str]:
     return chunks
 
 
+def _telegram_api_base() -> str:
+    return os.getenv("TELEGRAM_API_BASE_URL", "https://api.telegram.org").rstrip("/")
+
+
 async def send_telegram(
     client: httpx.AsyncClient,
     *,
@@ -33,7 +37,7 @@ async def send_telegram(
     chat_id: str,
     text: str,
 ) -> None:
-    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    url = f"{_telegram_api_base()}/bot{token}/sendMessage"
     for part in chunk_message(text, max_length=3900):
         resp = await client.post(
             url,
@@ -61,7 +65,7 @@ async def poll_telegram_updates(
     offset: int | None = None,
     timeout: int = 20,
 ) -> list[dict[str, Any]]:
-    url = f"https://api.telegram.org/bot{token}/getUpdates"
+    url = f"{_telegram_api_base()}/bot{token}/getUpdates"
     params: dict[str, Any] = {"timeout": timeout, "allowed_updates": '["message"]'}
     if offset is not None:
         params["offset"] = offset
