@@ -83,6 +83,9 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
       - name: Connect to Tailscale (ephemeral OAuth)
         uses: tailscale/github-action@v3
         with:
@@ -102,13 +105,12 @@ jobs:
           echo "$N100_SSH_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
           ssh-keyscan -H "$N100_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+          scp -o StrictHostKeyChecking=accept-new docker-compose.yml "$N100_USER@$N100_HOST:$DEPLOY_DIR/docker-compose.yml"
 
           ssh -o StrictHostKeyChecking=accept-new "$N100_USER@$N100_HOST" bash -s <<EOF
           set -euo pipefail
           cd "$DEPLOY_DIR"
           mkdir -p data/taxonomy
-          git fetch origin main
-          git reset --hard origin/main
 
           PREV_TAG=\$(docker inspect --format='{{index (split .Config.Image ":") 1}}' market-intel-core-api 2>/dev/null || echo "")
           echo "PREV_TAG=\$PREV_TAG -> TARGET_TAG=$TARGET_TAG"
