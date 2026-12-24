@@ -84,10 +84,12 @@ Full `EXPLAIN (ANALYZE, BUFFERS)` execution plans on **60,000 events / 30,000 qu
 
 | Benchmark (PostgreSQL 16, CI `ubuntu-latest`) | Baseline | Optimized | Speedup |
 |---|---:|---:|---:|
-| Deep Pagination (`OFFSET 29990` vs Keyset partial idx) | 6.090 ms (`1,352` hits) | **0.092 ms** (`4` hits) | **66.2×** |
-| Stock Timeline Join (`Seq Scan` vs composite DESC idx) | 14.461 ms (`2,205` hits) | **0.120 ms** (`106` hits) | **120.5×** |
-| Queue `PENDING` Scan (`Seq Scan` vs partial idx) | 2.770 ms (`518` hits) | **0.196 ms** (`151` hits) | **14.1×** |
-| DLQ Unprocessed Scan (`Seq Scan` vs partial idx) | 0.475 ms (`77` hits) | **0.040 ms** (`16` hits) | **11.9×** |
+| Deep Pagination (`OFFSET 29990` vs Keyset partial idx) | 5.038 ms (`1,352` hits) | **0.042 ms** (`4` hits) | **120.0×** |
+| Stock Timeline Join (`Seq Scan` vs composite DESC idx) | 13.515 ms (`2,205` hits) | **0.164 ms** (`106` hits) | **82.4×** |
+| Queue `PENDING` Scan (`Seq Scan` vs partial idx) | 2.871 ms (`518` hits) | **0.238 ms** (`151` hits) | **12.1×** |
+| DLQ Unprocessed Scan (`Seq Scan` vs partial idx) | 0.518 ms (`77` hits) | **0.054 ms** (`16` hits) | **9.6×** |
+| Real API `/v1/events/live (= true)` | — | **0.040 ms** (`5` hits) | partial idx |
+| Real API `/v1/stocks/{code}/timeline` (Leg 1) | — | **0.051 ms** (`16` hits) | `Index Only Scan` |
 
 ## CI/CD & Security
 
