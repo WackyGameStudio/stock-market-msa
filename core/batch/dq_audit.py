@@ -5,7 +5,14 @@ from typing import Any
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.shared.models import DlqEvent, MarketEvent, RawIngestQueue
+from core.shared.config import get_settings
+from core.shared.models import (
+    BatchJobRun,
+    DlqEvent,
+    MarketEvent,
+    PremarketBriefingSnapshot,
+    RawIngestQueue,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -100,14 +107,71 @@ async def prune_done_queue_rows(
     return int(result.rowcount or 0)
 
 
+async def prune_old_batch_job_runs(
+    session: AsyncSession,
+    *,
+    retention_days: int = 90,
+    now: datetime | None = None,
+) -> int:
+    """Delete finished (SUCCESS/FAILED) batch_job_runs older than retention_days.
+
+    Always preserves RUNNING rows and recent runs.
+    """
+    ref_time = now or datetime.now(tz=UTC)
+    cutoff = ref_time - timedelta(days=retention_days)
+    stmt = delete(BatchJobRun).where(
+        BatchJobRun.status != "RUNNING",
+        func.coalesce(BatchJobRun.finished_at, BatchJobRun.started_at) < cutoff,
+    )
+    result = await session.execute(stmt)
+    return int(result.rowcount or 0)
+
+
+async def prune_old_briefing_snapshots(
+    session: AsyncSession,
+    *,
+    retention_days: int = 365,
+    now: datetime | None = None,
+) -> int:
+    """Delete premarket_briefing_snapshots older than retention_days.
+
+    Note: premarket_briefings retains the primary record per trade_date indefinitely.
+    """
+    ref_time = now or datetime.now(tz=UTC)
+    cutoff = ref_time - timedelta(days=retention_days)
+    stmt = delete(PremarketBriefingSnapshot).where(PremarketBriefingSnapshot.generated_at < cutoff)
+    result = await session.execute(stmt)
+    return int(result.rowcount or 0)
+
+
 async def dq_audit_job(
     session: AsyncSession,
     trade_date: date,
     *,
-    retention_days: int = 30,
+    retention_days: int | None = None,
+    batch_runs_retention_days: int | None = None,
+    snapshots_retention_days: int | None = None,
 ) -> int:
+    settings = get_settings()
+    queue_days = settings.dq_queue_retention_days if retention_days is None else retention_days
+    batch_days = (
+        settings.dq_batch_runs_retention_days
+        if batch_runs_retention_days is None
+        else batch_runs_retention_days
+    )
+    snapshot_days = (
+        settings.dq_briefing_snapshots_retention_days
+        if snapshots_retention_days is None
+        else snapshots_retention_days
+    )
+
     report = await compute_dq_report(session, trade_date)
-    pruned = await prune_done_queue_rows(session, retention_days=retention_days)
-    report["pruned_done_queue_rows"] = pruned
+    pruned_queue = await prune_done_queue_rows(session, retention_days=queue_days)
+    pruned_batches = await prune_old_batch_job_runs(session, retention_days=batch_days)
+    pruned_snapshots = await prune_old_briefing_snapshots(session, retention_days=snapshot_days)
+
+    report["pruned_done_queue_rows"] = pruned_queue
+    report["pruned_batch_job_runs"] = pruned_batches
+    report["pruned_briefing_snapshots"] = pruned_snapshots
     logger.info("dq_audit complete", extra=report)
-    return pruned
+    return pruned_queue + pruned_batches + pruned_snapshots

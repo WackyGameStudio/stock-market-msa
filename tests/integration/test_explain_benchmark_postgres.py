@@ -32,7 +32,7 @@ async def test_explain_benchmark_runs_cleanly_on_postgres() -> None:
                 target_entity_id=entity_id,
                 offset_depth=1000,
             )
-        assert len(results) == 10
+        assert len(results) == 12
         assert all(r.execution_ms >= 0.0 for r in results)
         # Ensure at least the keyset cursor query uses an index scan plan
         keyset_result = next(r for r in results if "Keyset Cursor" in r.variant)

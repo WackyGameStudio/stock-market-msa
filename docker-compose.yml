@@ -82,9 +82,17 @@ services:
       OPENDART_API_KEY: ${OPENDART_API_KEY:-}
       FINNHUB_API_KEY: ${FINNHUB_API_KEY:-}
       SEC_EDGAR_USER_AGENT: ${SEC_EDGAR_USER_AGENT:-stock-market-msa contact@example.com}
+      SEC_FETCH_FORM4_XML: ${SEC_FETCH_FORM4_XML:-true}
+      SEC_FETCH_13F_XML: ${SEC_FETCH_13F_XML:-true}
+      MARKET_HOLIDAYS_CSV: ${MARKET_HOLIDAYS_CSV:-}
       TAXONOMY_GROUPS_PATH: ${TAXONOMY_GROUPS_PATH:-/data/taxonomy/stock_groups.json}
+      DQ_QUEUE_RETENTION_DAYS: ${DQ_QUEUE_RETENTION_DAYS:-30}
+      DQ_BATCH_RUNS_RETENTION_DAYS: ${DQ_BATCH_RUNS_RETENTION_DAYS:-90}
+      DQ_BRIEFING_SNAPSHOTS_RETENTION_DAYS: ${DQ_BRIEFING_SNAPSHOTS_RETENTION_DAYS:-365}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       TZ: ${TZ:-Asia/Seoul}
+    volumes:
+      - ./data/taxonomy:/data/taxonomy:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -124,6 +132,10 @@ services:
     command: ["uvicorn", "core.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://market_intel:change_me_local_password@postgres:5432/market_intel}
+      OPS_ADMIN_TOKEN: ${OPS_ADMIN_TOKEN:-}
+      API_ENTITLEMENT_KEYS_JSON: ${API_ENTITLEMENT_KEYS_JSON:-}
+      REDIS_URL: ${REDIS_URL:-}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       TZ: ${TZ:-Asia/Seoul}
     ports:
@@ -163,16 +175,78 @@ services:
     environment:
       CORE_API_URL: ${CORE_API_URL:-http://core-api:8000}
       ALERT_CHANNEL: ${ALERT_CHANNEL:-console}
+      ALERT_STATE_PATH: ${ALERT_STATE_PATH:-/data/state/checkpoint.json}
+      ALERT_EVENT_KINDS: ${ALERT_EVENT_KINDS:-DART_FILING,SEC_8K,SEC_FORM4}
+      ALERT_MIN_IMPORTANCE: ${ALERT_MIN_IMPORTANCE:-70}
+      ALERT_WATCHLIST_NAME: ${ALERT_WATCHLIST_NAME:-}
+      ALERT_WATCHLIST_ONLY: ${ALERT_WATCHLIST_ONLY:-false}
+      ALERT_COOLDOWN_SECONDS: ${ALERT_COOLDOWN_SECONDS:-300}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      TELEGRAM_COMMANDS_ENABLED: ${TELEGRAM_COMMANDS_ENABLED:-true}
+      TELEGRAM_ALLOWED_CHAT_IDS: ${TELEGRAM_ALLOWED_CHAT_IDS:-}
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       TZ: ${TZ:-Asia/Seoul}
+    volumes:
+      - alert_bot_state:/data/state
     depends_on:
       - core-api
     networks:
       - edge-net
     mem_limit: 96m
+
+  consumer-mcp:
+    image: ghcr.io/wackygamestudio/stock-market-msa-mcp:${IMAGE_TAG:-latest}
+    build:
+      context: consumers/mcp-server
+      dockerfile: Dockerfile
+    container_name: market-intel-consumer-mcp
+    restart: unless-stopped
+    profiles: ["mcp"]
+    stdin_open: true
+    environment:
+      CORE_API_URL: ${CORE_API_URL:-http://core-api:8000}
+      MCP_TRANSPORT: ${MCP_TRANSPORT:-http}
+      MCP_API_KEY: ${MCP_API_KEY:-}
+      MCP_ENTITLEMENT_TIER: ${MCP_ENTITLEMENT_TIER:-standard}
+      TZ: ${TZ:-Asia/Seoul}
+    ports:
+      - "${TAILSCALE_BIND_IP:-127.0.0.1}:8090:8090"
+    depends_on:
+      - core-api
+    networks:
+      - edge-net
+    mem_limit: 96m
+
+  redis:
+    image: redis:7-alpine
+    container_name: market-intel-redis
+    restart: unless-stopped
+    profiles: ["redis"]
+    networks:
+      - db-net
+    mem_limit: 64m
+
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.2.1
+    container_name: market-intel-redpanda
+    restart: unless-stopped
+    profiles: ["kafka"]
+    command:
+      - redpanda
+      - start
+      - --overprovisioned
+      - --smp=1
+      - --memory=256M
+      - --reserve-memory=0M
+      - --node-id=0
+      - --check=false
+      - --kafka-addr=PLAINTEXT://0.0.0.0:9092
+      - --advertise-kafka-addr=PLAINTEXT://redpanda:9092
+    networks:
+      - db-net
+    mem_limit: 512m
 
 networks:
   db-net:
@@ -184,3 +258,4 @@ networks:
 
 volumes:
   market_intel_pgdata:
+  alert_bot_state:

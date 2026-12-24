@@ -17,31 +17,51 @@ EXPECTED_TABLES = {
     "market_events",
     "event_entity_links",
     "premarket_briefings",
+    "premarket_briefing_snapshots",
     "batch_job_runs",
+    "source_poll_status",
     "dlq_events",
+    "insider_transactions",
+    "institutional_holdings",
+    "watchlists",
+    "watchlist_items",
+    "research_reports",
 }
 
 
-def test_nine_core_tables_registered() -> None:
+def test_core_tables_registered() -> None:
     assert set(Base.metadata.tables.keys()) == EXPECTED_TABLES
 
 
 def test_critical_columns_present() -> None:
     tables = Base.metadata.tables
-    assert {"is_cluster_primary", "is_correction", "correction_type"} <= set(
-        tables["market_events"].columns.keys()
-    )
+    assert {
+        "is_cluster_primary",
+        "is_correction",
+        "correction_type",
+        "root_event_id",
+        "linkage_status",
+        "publish_seq",
+    } <= set(tables["market_events"].columns.keys())
     assert "lease_until" in tables["raw_ingest_queue"].columns
     assert "published_at" in tables["event_entity_links"].columns
+    assert {"as_of_at", "input_status_json"} <= set(tables["premarket_briefings"].columns.keys())
+    assert "metrics_json" in tables["batch_job_runs"].columns
 
 
 def test_critical_indexes_present() -> None:
     tables = Base.metadata.tables
+    assert "cusip" in tables["entity_master"].columns
+    entity_indexes = {idx.name for idx in tables["entity_master"].indexes}
+    assert "uq_entity_master_cusip" in entity_indexes
+
     event_indexes = {idx.name for idx in tables["market_events"].indexes}
     assert "ix_market_events_published_id_desc" in event_indexes
     assert "ix_market_events_primary_published_id_desc" in event_indexes
     assert "ix_market_events_title_trgm" in event_indexes
     assert "ix_market_events_importance_tags_gin" in event_indexes
+    assert "ix_market_events_dart_corp_code" in event_indexes
+    assert "uq_market_events_publish_seq" in event_indexes
 
     queue_indexes = {idx.name for idx in tables["raw_ingest_queue"].indexes}
     assert "ix_raw_ingest_queue_pending" in queue_indexes
@@ -81,13 +101,16 @@ def test_docker_compose_network_isolation() -> None:
         "core-api",
         "consumer-web",
         "consumer-bot",
+        "consumer-mcp",
+        "redis",
+        "redpanda",
     }
     assert set(services.keys()) == expected_services
     assert set(networks.keys()) == {"db-net", "egress-net", "edge-net"}
     assert networks["db-net"].get("internal") is True
 
     # Consumers must never be attached to db-net
-    for consumer in ("consumer-web", "consumer-bot"):
+    for consumer in ("consumer-web", "consumer-bot", "consumer-mcp"):
         assert "db-net" not in services[consumer]["networks"]
         assert "egress-net" not in services[consumer]["networks"]
         assert "edge-net" in services[consumer]["networks"]

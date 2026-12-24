@@ -3,15 +3,25 @@ import asyncio
 import logging
 from datetime import UTC, datetime
 
-from sqlalchemy import and_, or_, select, text, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.processor.dart_linker import link_dart_correction
+from core.processor.dart_linker import (
+    link_dart_correction,
+    relink_orphan_corrections_for_original,
+)
 from core.processor.deduplicator import resolve_dedup_cluster
 from core.processor.dlq import isolate_to_dlq
-from core.processor.entity_resolver import resolve_entities
+from core.processor.entity_resolver import (
+    EntityLookupSnapshot,
+    load_entity_snapshot,
+    resolve_entities,
+)
 from core.processor.normalizers import get_normalizer
+from core.processor.normalizers.sec_13f_xml import persist_13f_holdings
+from core.processor.normalizers.sec_form4_xml import persist_form4_transactions
+from core.shared.broker import PostgresQueueBroker
 from core.shared.config import get_settings
 from core.shared.db import create_engine, create_session_factory
 from core.shared.logging import configure_logging, set_trace_id
@@ -20,6 +30,9 @@ from core.shared.models import EventEntityLink, MarketEvent, RawIngestQueue
 logger = logging.getLogger(__name__)
 
 MARKET_EVENTS_CHANNEL = "market_events_ch"
+PUBLISH_SEQ_ADVISORY_LOCK_KEY = 734019283
+
+_DEFAULT_BROKER = PostgresQueueBroker()
 
 
 async def _claim_pending_rows(
@@ -28,29 +41,15 @@ async def _claim_pending_rows(
     sources: tuple[str, ...] | None,
     batch_size: int,
 ) -> list[RawIngestQueue]:
-    now = datetime.now(tz=UTC)
-    eligibility = or_(
-        and_(RawIngestQueue.status == "PENDING", RawIngestQueue.available_at <= now),
-        and_(
-            RawIngestQueue.status == "PROCESSING",
-            RawIngestQueue.lease_until.is_not(None),
-            RawIngestQueue.lease_until < now,
-        ),
-    )
-    stmt = (
-        select(RawIngestQueue)
-        .where(eligibility)
-        .order_by(RawIngestQueue.available_at.asc(), RawIngestQueue.id.asc())
-        .limit(batch_size)
-        .with_for_update(skip_locked=True)
-    )
-    if sources is not None:
-        stmt = stmt.where(RawIngestQueue.source.in_(sources))
-
-    return list((await session.execute(stmt)).scalars().all())
+    return await _DEFAULT_BROKER.claim(session, sources=sources, batch_size=batch_size)
 
 
-async def _process_single_row(session: AsyncSession, raw_row: RawIngestQueue) -> int:
+async def _process_single_row(
+    session: AsyncSession,
+    raw_row: RawIngestQueue,
+    *,
+    entity_snapshot: EntityLookupSnapshot | None = None,
+) -> int:
     set_trace_id(str(raw_row.trace_id))
     normalizer = get_normalizer(raw_row.source)
     normalized = normalizer.normalize(
@@ -61,7 +60,17 @@ async def _process_single_row(session: AsyncSession, raw_row: RawIngestQueue) ->
     )
 
     cluster_id, is_primary = await resolve_dedup_cluster(session, normalized)
-    parent_event_id = await link_dart_correction(session, normalized)
+    existing_event_id = await session.scalar(
+        select(MarketEvent.id).where(
+            MarketEvent.source == normalized.source,
+            MarketEvent.source_event_id == normalized.source_event_id,
+        )
+    )
+    link_result = await link_dart_correction(
+        session,
+        normalized,
+        current_event_id=int(existing_event_id) if existing_event_id is not None else None,
+    )
     now = datetime.now(tz=UTC)
 
     upsert_stmt = (
@@ -80,7 +89,9 @@ async def _process_single_row(session: AsyncSession, raw_row: RawIngestQueue) ->
             importance_tags=normalized.importance_tags,
             dedup_cluster_id=cluster_id,
             is_cluster_primary=is_primary,
-            parent_event_id=parent_event_id,
+            parent_event_id=link_result.parent_event_id,
+            root_event_id=link_result.root_event_id,
+            linkage_status=link_result.linkage_status,
             is_correction=normalized.is_correction,
             correction_type=normalized.correction_type,
             provenance_json=normalized.provenance_json,
@@ -97,7 +108,9 @@ async def _process_single_row(session: AsyncSession, raw_row: RawIngestQueue) ->
                 "importance_tags": normalized.importance_tags,
                 "dedup_cluster_id": cluster_id,
                 "is_cluster_primary": is_primary,
-                "parent_event_id": parent_event_id,
+                "parent_event_id": link_result.parent_event_id,
+                "root_event_id": link_result.root_event_id,
+                "linkage_status": link_result.linkage_status,
                 "is_correction": normalized.is_correction,
                 "correction_type": normalized.correction_type,
                 "provenance_json": normalized.provenance_json,
@@ -107,8 +120,20 @@ async def _process_single_row(session: AsyncSession, raw_row: RawIngestQueue) ->
     )
     event_id = int((await session.execute(upsert_stmt)).scalar_one())
 
-    links = await resolve_entities(session, normalized)
-    if links:
+    # If an original DART filing arrived after orphan corrections, re-evaluate & link them.
+    if normalized.event_kind == "DART_FILING" and not normalized.is_correction:
+        await relink_orphan_corrections_for_original(session, event_id, normalized)
+
+    # Synchronize entity links and prune stale links on replay.
+    links = await resolve_entities(session, normalized, snapshot=entity_snapshot)
+    resolved_entity_ids = [link.entity_id for link in links]
+    if resolved_entity_ids:
+        await session.execute(
+            delete(EventEntityLink).where(
+                EventEntityLink.event_id == event_id,
+                EventEntityLink.entity_id.not_in(resolved_entity_ids),
+            )
+        )
         link_rows = [
             {
                 "event_id": event_id,
@@ -129,22 +154,51 @@ async def _process_single_row(session: AsyncSession, raw_row: RawIngestQueue) ->
             },
         )
         await session.execute(link_stmt)
+    else:
+        await session.execute(delete(EventEntityLink).where(EventEntityLink.event_id == event_id))
 
-    await session.execute(
-        update(RawIngestQueue)
-        .where(RawIngestQueue.id == raw_row.id)
-        .values(
-            status="DONE",
-            attempts=RawIngestQueue.attempts + 1,
-            lease_until=None,
-            processed_at=now,
+    # Optional structured Form 4 / 4/A XML persistence inside the same SAVEPOINT.
+    if raw_row.source == "sec_edgar" and raw_row.payload_json.get("form4_xml"):
+        await persist_form4_transactions(
+            session,
+            event_id=event_id,
+            payload=raw_row.payload_json,
+            available_at=raw_row.ingested_at,
         )
-    )
-    await session.execute(
-        text("SELECT pg_notify(:channel, :payload)"),
-        {"channel": MARKET_EVENTS_CHANNEL, "payload": str(event_id)},
-    )
+
+    # Optional structured 13F-HR / 13F-HR/A XML persistence inside the same SAVEPOINT.
+    if raw_row.source == "sec_13f" and raw_row.payload_json.get("info_table_xml"):
+        await persist_13f_holdings(
+            session,
+            event_id=event_id,
+            payload=raw_row.payload_json,
+            available_at=raw_row.ingested_at,
+        )
+
+    await _DEFAULT_BROKER.ack(session, raw_row.id, processed_at=now)
     return event_id
+
+
+async def _assign_publish_seq_and_notify(
+    session: AsyncSession,
+    event_ids: list[int],
+) -> None:
+    """Serialize commit-visible publish_seq assignment across concurrent workers."""
+    if not event_ids:
+        return
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(:key)"),
+        {"key": PUBLISH_SEQ_ADVISORY_LOCK_KEY},
+    )
+    for event_id in event_ids:
+        seq = int(await session.scalar(text("SELECT nextval('market_events_publish_seq')")))
+        await session.execute(
+            update(MarketEvent).where(MarketEvent.id == event_id).values(publish_seq=seq)
+        )
+        await session.execute(
+            text("SELECT pg_notify(:channel, :payload)"),
+            {"channel": MARKET_EVENTS_CHANNEL, "payload": str(event_id)},
+        )
 
 
 async def process_one_batch(
@@ -163,13 +217,19 @@ async def process_one_batch(
     if not rows:
         return stats
 
+    # Load active entity master, aliases, and theme maps ONCE per batch (not per row).
+    entity_snapshot = await load_entity_snapshot(session)
+    processed_event_ids: list[int] = []
     for raw_row in rows:
         raw_queue_id = raw_row.id
         raw_source = raw_row.source
         raw_payload = dict(raw_row.payload_json) if isinstance(raw_row.payload_json, dict) else {}
         try:
             async with session.begin_nested():
-                await _process_single_row(session, raw_row)
+                event_id = await _process_single_row(
+                    session, raw_row, entity_snapshot=entity_snapshot
+                )
+            processed_event_ids.append(event_id)
             stats["done"] += 1
         except Exception as exc:
             logger.warning(
@@ -189,6 +249,7 @@ async def process_one_batch(
             )
             stats["failed"] += 1
 
+    await _assign_publish_seq_and_notify(session, processed_event_ids)
     return stats
 
 

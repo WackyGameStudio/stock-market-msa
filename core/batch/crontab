@@ -1,4 +1,5 @@
 # KST schedules (container runs with TZ=Asia/Seoul)
+30 6 * * 1 python -m core.batch.cli sec_13f
 0 7 * * 1-5 python -m core.batch.cli sync_master
-15 7 * * 1-5 python -m core.batch.cli us_news && python -m core.batch.cli sec_edgar && python -m core.batch.cli build_briefing
+15 7 * * 1-5 python -m core.batch.cli us_news && python -m core.batch.cli sec_edgar && python -m core.batch.cli build_briefing --drain-queue
 0 16 * * 1-5 python -m core.batch.cli dq_audit

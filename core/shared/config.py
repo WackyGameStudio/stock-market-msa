@@ -1,3 +1,4 @@
+from datetime import date
 from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -27,12 +28,41 @@ class Settings(BaseSettings):
     opendart_api_key: str = ""
     finnhub_api_key: str = ""
     sec_edgar_user_agent: str = "stock-market-msa contact@example.com"
+    sec_fetch_form4_xml: bool = True
+    sec_fetch_13f_xml: bool = True
+    market_holidays_csv: str = ""
     taxonomy_groups_path: str = "/data/taxonomy/stock_groups.json"
+    dq_queue_retention_days: int = 30
+    dq_batch_runs_retention_days: int = 90
+    dq_briefing_snapshots_retention_days: int = 365
 
     alert_channel: str = "console"
+    alert_event_kinds: str = "DART_FILING,SEC_8K,SEC_FORM4"
+    alert_min_importance: int = 70
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
     discord_webhook_url: str = ""
+
+    ops_admin_token: str = ""
+    api_entitlement_keys_json: str = ""
+    redis_url: str = ""
+    kafka_bootstrap_servers: str = ""
+
+    @property
+    def parsed_market_holidays(self) -> frozenset[date]:
+        raw = self.market_holidays_csv.strip()
+        if not raw:
+            return frozenset()
+        out: set[date] = set()
+        for part in raw.split(","):
+            cleaned = part.strip()
+            if not cleaned:
+                continue
+            try:
+                out.add(date.fromisoformat(cleaned))
+            except ValueError:
+                continue
+        return frozenset(out)
 
     @property
     def parsed_processor_sources(self) -> tuple[str, ...] | None:

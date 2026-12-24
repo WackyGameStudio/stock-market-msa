@@ -73,3 +73,47 @@ jobs:
           docker build -f core/Dockerfile -t stock-market-msa-core:ci .
           docker build -f consumers/web-monitor/Dockerfile -t stock-market-msa-web:ci consumers/web-monitor
           docker build -f consumers/alert-bot/Dockerfile -t stock-market-msa-bot:ci consumers/alert-bot
+          docker build -f consumers/mcp-server/Dockerfile -t stock-market-msa-mcp:ci consumers/mcp-server
+
+      - name: Run browser UI E2E (Nginx + Playwright Chromium)
+        run: |
+          set -euo pipefail
+          cleanup() {
+            docker rm -f e2e-consumer-web e2e-core-api >/dev/null 2>&1 || true
+            docker network rm e2e-net >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          uv run python scripts/seed_e2e_browser.py
+
+          docker network create e2e-net
+          docker run -d --name e2e-core-api \
+            --network e2e-net \
+            --network-alias core-api \
+            --add-host=host.docker.internal:host-gateway \
+            -e DATABASE_URL="postgresql+asyncpg://market_intel:ci_test_password@host.docker.internal:5432/market_intel" \
+            -e OPS_ADMIN_TOKEN="e2e-ops-secret" \
+            stock-market-msa-core:ci \
+            uvicorn core.api.main:app --host 0.0.0.0 --port 8000
+
+          docker run -d --name e2e-consumer-web \
+            --network e2e-net \
+            -p 127.0.0.1:18080:80 \
+            stock-market-msa-web:ci
+
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:18080/v1/health/pipeline >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18080/v1/health/pipeline >/dev/null
+
+          mkdir -p /tmp/pw-e2e
+          npm --prefix /tmp/pw-e2e install --no-save playwright
+          /tmp/pw-e2e/node_modules/.bin/playwright install --with-deps chromium
+          NODE_PATH=/tmp/pw-e2e/node_modules \
+          WEB_MONITOR_URL=http://127.0.0.1:18080 \
+          OPS_ADMIN_TOKEN=e2e-ops-secret \
+          EMIT_LIVE_CMD="uv run python scripts/seed_e2e_browser.py --emit-live-event" \
+          node tests/e2e/browser_ui_e2e.mjs

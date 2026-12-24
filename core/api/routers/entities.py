@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,11 +11,20 @@ router = APIRouter(prefix="/v1/entities", tags=["entities"])
 
 @router.get("/resolve", response_model=EntityResolveResponse)
 async def resolve_entities_api(
+    request: Request,
+    response: Response,
     q: str = Query(..., min_length=1, max_length=80),
     limit: int = Query(default=20, ge=1, le=50),
     session: AsyncSession = Depends(get_db_session),  # noqa: B008
 ) -> EntityResolveResponse:
     query = q.strip()
+    cache = getattr(request.app.state, "cache", None)
+    cache_key = f"resolve:{query.lower()}:{limit}"
+    if cache is not None:
+        cached = await cache.get(cache_key)
+        if cached is not None:
+            response.headers["X-Cache"] = "HIT"
+            return EntityResolveResponse.model_validate_json(cached)
     pattern = f"%{query}%"
 
     # 1. Direct entity_master matches
@@ -29,6 +38,7 @@ async def resolve_entities_api(
                         EntityMaster.primary_code.ilike(pattern),
                         EntityMaster.corp_code == query,
                         EntityMaster.cik == query.zfill(10) if query.isdigit() else False,
+                        EntityMaster.cusip == query.upper() if len(query) == 9 else False,
                         EntityMaster.name_ko.ilike(pattern),
                         EntityMaster.name_en.ilike(pattern),
                     ),
@@ -49,6 +59,7 @@ async def resolve_entities_api(
             primary_code=ent.primary_code,
             corp_code=ent.corp_code.strip() if ent.corp_code else None,
             cik=ent.cik.strip() if ent.cik else None,
+            cusip=ent.cusip.strip() if ent.cusip else None,
             name_ko=ent.name_ko,
             name_en=ent.name_en,
             bt2_group_id=ent.bt2_group_id,
@@ -81,6 +92,7 @@ async def resolve_entities_api(
                 primary_code=ent.primary_code,
                 corp_code=ent.corp_code.strip() if ent.corp_code else None,
                 cik=ent.cik.strip() if ent.cik else None,
+                cusip=ent.cusip.strip() if ent.cusip else None,
                 name_ko=ent.name_ko,
                 name_en=ent.name_en,
                 bt2_group_id=ent.bt2_group_id,
@@ -102,4 +114,8 @@ async def resolve_entities_api(
         ),
     )[:limit]
 
-    return EntityResolveResponse(query=query, items=ordered)
+    result = EntityResolveResponse(query=query, items=ordered)
+    if cache is not None:
+        await cache.set(cache_key, result.model_dump_json(), ttl_seconds=60)
+        response.headers["X-Cache"] = "MISS"
+    return result

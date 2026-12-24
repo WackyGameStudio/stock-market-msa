@@ -179,6 +179,7 @@ def test_render_briefing_markdown_and_cli_parser() -> None:
         "sync_master",
         "us_news",
         "sec_edgar",
+        "sec_13f",
         "build_briefing",
         "dq_audit",
     }

@@ -11,6 +11,12 @@ import feedparser
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.batch.source_status import (
+    BatchJobResult,
+    CollectionMetrics,
+    SourceCollectionError,
+    record_source_poll_status,
+)
 from core.collectors.kr_news import canonicalize_url
 from core.collectors.queue_writer import RawQueueRecord, enqueue_raw_events
 from core.shared.config import get_settings
@@ -135,13 +141,17 @@ def parse_us_rss_feed(feed: UsRssFeedSpec, xml_text: str) -> list[RawQueueRecord
     return records
 
 
-async def fetch_us_news_records(
+async def fetch_us_news_with_metrics(
     client: httpx.AsyncClient,
     *,
     api_key: str,
     feeds: Sequence[UsRssFeedSpec] = DEFAULT_US_RSS_FEEDS,
-) -> list[RawQueueRecord]:
+) -> tuple[list[RawQueueRecord], CollectionMetrics]:
     records: list[RawQueueRecord] = []
+    requests_total = len(feeds) + (1 if api_key else 0)
+    requests_succeeded = 0
+    requests_failed = 0
+    last_error: str | None = None
 
     if api_key:
         try:
@@ -169,7 +179,10 @@ async def fetch_us_news_records(
                         trace_id=uuid4(),
                     )
                 )
+            requests_succeeded += 1
         except Exception as exc:
+            requests_failed += 1
+            last_error = f"finnhub:{type(exc).__name__}: {exc}"[:500]
             logger.warning(
                 "Finnhub general news fetch failed; continuing with RSS",
                 extra={"error": type(exc).__name__},
@@ -180,19 +193,81 @@ async def fetch_us_news_records(
             resp = await client.get(feed.url, timeout=10.0, follow_redirects=True)
             resp.raise_for_status()
             records.extend(parse_us_rss_feed(feed, resp.text))
+            requests_succeeded += 1
         except Exception as exc:
+            requests_failed += 1
+            last_error = f"{feed.name}:{type(exc).__name__}: {exc}"[:500]
             logger.warning(
                 "US RSS feed fetch failed; isolating and continuing",
                 extra={"feed": feed.name, "error": type(exc).__name__},
             )
+
+    metrics = CollectionMetrics(
+        requests_total=requests_total,
+        requests_succeeded=requests_succeeded,
+        requests_failed=requests_failed,
+        source_items_returned=len(records),
+        rows_inserted=0,
+        last_error=last_error,
+    )
+    return records, metrics
+
+
+async def fetch_us_news_records(
+    client: httpx.AsyncClient,
+    *,
+    api_key: str,
+    feeds: Sequence[UsRssFeedSpec] = DEFAULT_US_RSS_FEEDS,
+) -> list[RawQueueRecord]:
+    records, _metrics = await fetch_us_news_with_metrics(
+        client,
+        api_key=api_key,
+        feeds=feeds,
+    )
     return records
 
 
-async def us_news_job(session: AsyncSession, trade_date: date) -> int:
+async def us_news_job(
+    session: AsyncSession,
+    trade_date: date,
+    *,
+    client: httpx.AsyncClient | None = None,
+    feeds: Sequence[UsRssFeedSpec] = DEFAULT_US_RSS_FEEDS,
+) -> BatchJobResult:
     del trade_date
     settings = get_settings()
-    async with httpx.AsyncClient(headers={"User-Agent": "stock-market-msa/0.1"}) as client:
-        records = await fetch_us_news_records(client, api_key=settings.finnhub_api_key)
-    inserted = await enqueue_raw_events(session, records)
-    logger.info("us_news batch complete", extra={"fetched": len(records), "queued_new": inserted})
-    return inserted
+    if client is not None:
+        records, metrics = await fetch_us_news_with_metrics(
+            client,
+            api_key=settings.finnhub_api_key,
+            feeds=feeds,
+        )
+    else:
+        async with httpx.AsyncClient(headers={"User-Agent": "stock-market-msa/0.1"}) as owned:
+            records, metrics = await fetch_us_news_with_metrics(
+                owned,
+                api_key=settings.finnhub_api_key,
+                feeds=feeds,
+            )
+
+    inserted = await enqueue_raw_events(session, records) if records else 0
+    final_metrics = CollectionMetrics(
+        requests_total=metrics.requests_total,
+        requests_succeeded=metrics.requests_succeeded,
+        requests_failed=metrics.requests_failed,
+        source_items_returned=metrics.source_items_returned,
+        rows_inserted=inserted,
+        last_error=metrics.last_error,
+    )
+    await record_source_poll_status(session, "us_news", final_metrics)
+
+    if final_metrics.status == "FAILED":
+        await session.commit()
+        raise SourceCollectionError(
+            f"US news total failure: {final_metrics.requests_failed}/"
+            f"{final_metrics.requests_total} requests failed",
+            metrics=final_metrics,
+        )
+
+    logger.info("us_news batch complete", extra=final_metrics.to_dict())
+    return BatchJobResult(rows_processed=inserted, metrics=final_metrics.to_dict())

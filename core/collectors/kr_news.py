@@ -14,6 +14,7 @@ import feedparser
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.batch.source_status import CollectionMetrics, record_source_poll_status
 from core.collectors.queue_writer import RawQueueRecord, enqueue_raw_events
 from core.shared.config import get_settings
 from core.shared.db import create_engine, create_session_factory
@@ -150,6 +151,7 @@ async def poll_once(
 
     collected: list[RawQueueRecord] = []
     failed_feeds = 0
+    last_error: str | None = None
 
     for feed in active_feeds:
         try:
@@ -157,12 +159,22 @@ async def poll_once(
             collected.extend(records)
         except Exception as exc:
             failed_feeds += 1
+            last_error = f"{feed.name}:{type(exc).__name__}: {exc}"[:500]
             logger.warning(
                 "rss feed fetch failed; isolating and continuing",
                 extra={"feed": feed.name, "url": feed.url, "error": type(exc).__name__},
             )
 
     inserted = await enqueue_raw_events(session, collected)
+    metrics = CollectionMetrics(
+        requests_total=len(active_feeds),
+        requests_succeeded=len(active_feeds) - failed_feeds,
+        requests_failed=failed_feeds,
+        source_items_returned=len(collected),
+        rows_inserted=inserted,
+        last_error=last_error,
+    )
+    await record_source_poll_status(session, "kr_news", metrics)
     await session.commit()
 
     logger.info(
@@ -172,6 +184,7 @@ async def poll_once(
             "feeds_failed": failed_feeds,
             "fetched": len(collected),
             "queued_new": inserted,
+            "status": metrics.status,
         },
     )
     return inserted

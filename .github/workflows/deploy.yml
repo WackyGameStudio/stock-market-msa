@@ -67,6 +67,16 @@ jobs:
             ${{ env.IMAGE_PREFIX }}-bot:${{ steps.meta.outputs.short_sha }}
             ${{ env.IMAGE_PREFIX }}-bot:latest
 
+      - name: Build and push mcp-server image
+        uses: docker/build-push-action@v7
+        with:
+          context: consumers/mcp-server
+          file: consumers/mcp-server/Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE_PREFIX }}-mcp:${{ steps.meta.outputs.short_sha }}
+            ${{ env.IMAGE_PREFIX }}-mcp:latest
+
   deploy-n100:
     needs: build-and-push
     if: github.event_name == 'workflow_dispatch' || vars.N100_DEPLOY_ENABLED == 'true'
@@ -96,15 +106,18 @@ jobs:
           ssh -o StrictHostKeyChecking=accept-new "$N100_USER@$N100_HOST" bash -s <<EOF
           set -euo pipefail
           cd "$DEPLOY_DIR"
+          mkdir -p data/taxonomy
+          git fetch origin main
+          git reset --hard origin/main
 
           PREV_TAG=\$(docker inspect --format='{{index (split .Config.Image ":") 1}}' market-intel-core-api 2>/dev/null || echo "")
           echo "PREV_TAG=\$PREV_TAG -> TARGET_TAG=$TARGET_TAG"
 
           export IMAGE_TAG="$TARGET_TAG"
-          docker compose --profile consumers pull
+          docker compose --profile consumers --profile mcp pull
           docker compose up -d postgres --wait
           docker compose run --rm -T --no-deps core-api alembic upgrade head < /dev/null
-          docker compose --profile consumers up -d --remove-orphans
+          docker compose --profile consumers --profile mcp up -d --remove-orphans
 
           BIND_IP=\$(grep -E '^TAILSCALE_BIND_IP=' .env 2>/dev/null | cut -d= -f2 || true)
           HEALTH_URL="http://\${BIND_IP:-127.0.0.1}:8000/v1/health/pipeline"
@@ -120,7 +133,7 @@ jobs:
           echo "Healthcheck FAILED! Attempting rollback to \$PREV_TAG"
           if [ -n "\$PREV_TAG" ]; then
             export IMAGE_TAG="\$PREV_TAG"
-            docker compose --profile consumers up -d --remove-orphans
+            docker compose --profile consumers --profile mcp up -d --remove-orphans
           fi
           exit 1
           EOF

@@ -130,6 +130,8 @@ class DartNormalizer:
                 "corp_name": corp_name,
                 "flr_nm": flr_nm,
                 "rcept_no": rcept_no,
+                "source_filing_date": rcept_dt,
+                "published_at_precision": "date_only",
                 "trace_id": str(trace_id),
                 "raw_queue_id": raw_queue_id,
             },

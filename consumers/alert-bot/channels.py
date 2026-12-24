@@ -1,5 +1,6 @@
 import logging
 import os
+from typing import Any
 
 import httpx
 
@@ -25,6 +26,10 @@ def chunk_message(text: str, max_length: int = DISCORD_MAX_LEN) -> list[str]:
     return chunks
 
 
+def _telegram_api_base() -> str:
+    return os.getenv("TELEGRAM_API_BASE_URL", "https://api.telegram.org").rstrip("/")
+
+
 async def send_telegram(
     client: httpx.AsyncClient,
     *,
@@ -32,7 +37,7 @@ async def send_telegram(
     chat_id: str,
     text: str,
 ) -> None:
-    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    url = f"{_telegram_api_base()}/bot{token}/sendMessage"
     for part in chunk_message(text, max_length=3900):
         resp = await client.post(
             url,
@@ -51,6 +56,26 @@ async def send_discord(
     for part in chunk_message(text, max_length=DISCORD_MAX_LEN):
         resp = await client.post(webhook_url, json={"content": part}, timeout=10.0)
         resp.raise_for_status()
+
+
+async def poll_telegram_updates(
+    client: httpx.AsyncClient,
+    *,
+    token: str,
+    offset: int | None = None,
+    timeout: int = 20,
+) -> list[dict[str, Any]]:
+    url = f"{_telegram_api_base()}/bot{token}/getUpdates"
+    params: dict[str, Any] = {"timeout": timeout, "allowed_updates": '["message"]'}
+    if offset is not None:
+        params["offset"] = offset
+    resp = await client.get(url, params=params, timeout=float(timeout + 10))
+    resp.raise_for_status()
+    payload = resp.json()
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        return []
+    result = payload.get("result")
+    return result if isinstance(result, list) else []
 
 
 async def send_alert(

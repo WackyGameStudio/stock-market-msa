@@ -48,30 +48,35 @@ The platform enforces strict separation between **data infrastructure (`core/`)*
 - **Official Multi-RSS instead of Keyword Search APIs**: Avoids API terms restrictions around long-term DB storage and AI processing; stores metadata, short snippets (≤300 chars), canonical URLs, and `provenance_json` only.
 - **Horizontal Processor Split (`PROCESSOR_SOURCES`)**: Run unified (`ALL`) on small hosts or split containers (`dart,kr_news` vs `us_news,sec_edgar`) with zero code changes.
 
-## Database Schema (9 Core Tables)
+## Database Schema (16 Tables)
 
-| Table | Role |
-|---|---|
-| `entity_master` | Unified KR (`stock_code`/`corp_code`), US (`ticker`/`cik`), and `GROUP` identifiers |
-| `entity_alias` | Former names, abbreviations, and aliases with `pg_trgm` GIN index |
-| `us_kr_group_map` | US ticker/index → KR sector group correlation weights (1–5) |
-| `raw_ingest_queue` | Append-only raw JSON queue (`UNIQUE(source, source_event_id)`, partial `PENDING` & `lease_until` indexes) |
-| `market_events` | Normalized events with `is_cluster_primary`, `parent_event_id`, `is_correction`, GIN tag & `pg_trgm` indexes |
-| `event_entity_links` | N:M links with denormalized `published_at` (`(entity_id, published_at DESC, event_id DESC)`) |
-| `premarket_briefings` | Immutable KST trade-date snapshots with content-hashed `version` updates |
-| `batch_job_runs` | Execution tracking with `UNIQUE(job_name, trade_date) WHERE status = 'RUNNING'` |
-| `dlq_events` | Dead-letter isolation and reprocessing timestamps (partial index on unprocessed rows) |
+Core pipeline (`001`–`002`): `entity_master`, `entity_alias`, `us_kr_group_map`, `raw_ingest_queue`, `market_events`, `event_entity_links`, `premarket_briefings`, `premarket_briefing_snapshots`, `batch_job_runs`, `source_poll_status`, `dlq_events`.
+
+Structured filings & multi-consumer hub (`002`–`005`): `insider_transactions` (SEC Form 4/4A), `institutional_holdings` (SEC 13F-HR/A), `watchlists`, `watchlist_items`, `research_reports`, plus `entity_master.cusip` for DB-driven 13F resolution.
 
 ## Core API Endpoints
 
 | Method & Path | Description |
 |---|---|
-| `GET /v1/briefings/premarket/{trade_date}` | Premarket briefing snapshot (`YYYY-MM-DD` or KST `today`) |
-| `GET /v1/events/live` | Live/recent events with **Keyset Cursor** pagination and `include_duplicates` toggle |
-| `GET /v1/events/stream` | Real-time SSE (`LISTEN/NOTIFY` + `Last-Event-ID` DB replay + 15s heartbeat) |
-| `GET /v1/stocks/{code}/timeline` | Stock timeline merging direct events and correlated US/SEC group events |
+| `GET /v1/briefings/premarket/{trade_date}` | Reproducible premarket briefing snapshot (`?version=N`, business-day window) |
+| `GET /v1/events/live` | Live/recent events with **Keyset Cursor** pagination (`= true` partial index) |
+| `GET /v1/events/stream` | Commit-ordered SSE (`publish_seq`, paginated replay, `resync_required`) |
+| `GET /v1/stocks/{code}/timeline` | Unified KR/US timeline (2-leg indexed merge) |
+| `GET /v1/stocks/{code}/insiders` | SEC Form 4/4A reconstructed insider transactions (`as_of`, Decimal, XML XPath) |
+| `GET /v1/stocks/{code}/institutions` | SEC 13F-HR/A institutional holdings & QoQ comparison guards |
+| `GET /v1/reports/stocks/{code}/dossier` | Single-call stock research packet for report apps, AI agents, and bots |
+| `GET/POST /v1/reports`, `GET /v1/reports/{id}` | Persistent shared research reports store |
+| `GET/POST /v1/watchlists`, `POST/DELETE .../items` | Central watchlists shared across consumers |
 | `GET /v1/entities/resolve?q=...` | Unified entity lookup across codes, names, and `pg_trgm` aliases |
-| `GET /v1/health/pipeline` | DB status, source freshness, queue depth, unprocessed DLQ count, recent batch runs |
+| `GET /v1/health/pipeline`, `GET /metrics` | Liveness vs data-quality status, source poll health, Prometheus metrics |
+| `GET /v1/ops/dlq`, `POST /v1/ops/dlq/{id}/reprocess` | DLQ inspection and token-gated reprocessing |
+
+## Consumers & Optional Profiles
+
+- **`consumer-web`** (`--profile consumers`, `:8080`): 4-tab control tower (Briefing, Live SSE + Provenance, Unified Stock Timeline + Form 4/13F, Ops/DLQ)
+- **`consumer-bot`** (`--profile consumers`): Multi-event alert notifier (`DART_FILING,SEC_8K,SEC_FORM4`) with watchlist-based routing/cooldowns, persistent checkpoint volume, and Telegram on-demand commands (`/brief`, `/stock`, `/insiders`, `/watchlist`, `/health`)
+- **`consumer-mcp`** (`--profile mcp`, `:8090`): Zero-DB MCP server (`stdio` or `http` transport, 8 tools, AI-Ready Envelope)
+- **`redis`** (`--profile redis`), **`redpanda`** (`--profile kafka`): Optional scale-out adapters (`core/api/cache.py`, `core/shared/broker_kafka.py`)
 
 ## Query Performance Benchmarks
 
@@ -79,14 +84,16 @@ Full `EXPLAIN (ANALYZE, BUFFERS)` execution plans on **60,000 events / 30,000 qu
 
 | Benchmark (PostgreSQL 16, CI `ubuntu-latest`) | Baseline | Optimized | Speedup |
 |---|---:|---:|---:|
-| Deep Pagination (`OFFSET 29990` vs Keyset partial idx) | 6.090 ms (`1,352` hits) | **0.092 ms** (`4` hits) | **66.2×** |
-| Stock Timeline Join (`Seq Scan` vs composite DESC idx) | 14.461 ms (`2,205` hits) | **0.120 ms** (`106` hits) | **120.5×** |
-| Queue `PENDING` Scan (`Seq Scan` vs partial idx) | 2.770 ms (`518` hits) | **0.196 ms** (`151` hits) | **14.1×** |
-| DLQ Unprocessed Scan (`Seq Scan` vs partial idx) | 0.475 ms (`77` hits) | **0.040 ms** (`16` hits) | **11.9×** |
+| Deep Pagination (`OFFSET 29990` vs Keyset partial idx) | 5.038 ms (`1,352` hits) | **0.042 ms** (`4` hits) | **120.0×** |
+| Stock Timeline Join (`Seq Scan` vs composite DESC idx) | 13.515 ms (`2,205` hits) | **0.164 ms** (`106` hits) | **82.4×** |
+| Queue `PENDING` Scan (`Seq Scan` vs partial idx) | 2.871 ms (`518` hits) | **0.238 ms** (`151` hits) | **12.1×** |
+| DLQ Unprocessed Scan (`Seq Scan` vs partial idx) | 0.518 ms (`77` hits) | **0.054 ms** (`16` hits) | **9.6×** |
+| Real API `/v1/events/live (= true)` | — | **0.040 ms** (`5` hits) | partial idx |
+| Real API `/v1/stocks/{code}/timeline` (Leg 1) | — | **0.051 ms** (`16` hits) | `Index Only Scan` |
 
 ## CI/CD & Security
 
-- **CI (`.github/workflows/ci.yml`)**: Runs on every PR and `main` push using GitHub-hosted `ubuntu-latest` + `postgres:16-alpine` (Ruff lint/format, Alembic `upgrade → downgrade → upgrade`, unit/contract/live Postgres integration tests, 60k-row `EXPLAIN ANALYZE` benchmark, Compose validation, and 3 Docker image builds).
+- **CI (`.github/workflows/ci.yml`)**: Runs on every PR and `main` push using GitHub-hosted `ubuntu-latest` + `postgres:16-alpine` (Ruff lint/format, Alembic `upgrade → downgrade → upgrade`, unit/contract/live Postgres integration tests, 60k-row `EXPLAIN ANALYZE` benchmark, Compose validation, and 4 Docker image builds).
 - **CD (`.github/workflows/deploy.yml`)**: Triggered on `main` push / `workflow_dispatch` only (**never on PRs**). Publishes lowercase images to GHCR (`ghcr.io/wackygamestudio/stock-market-msa-*`) and optionally deploys via Tailscale Ephemeral OAuth + SSH with healthcheck gate and automatic `PREV_TAG` rollback.
 - **No self-hosted runners on PRs**, no committed secrets, and loopback/`TAILSCALE_BIND_IP` host port bindings.
 
@@ -110,4 +117,7 @@ docker compose exec batch-worker python -m core.batch.cli build_briefing --trade
 
 # Replay previously collected events for off-hours SSE demos
 python -m scripts.replay_demo --limit 10 --interval 1.5
+
+# Export a flat taxonomy JSON for N100 read-only volume mount
+python -m scripts.export_bt2_taxonomy --input /path/to/stock_groups.json --output /tmp/stock_groups.json
 ```

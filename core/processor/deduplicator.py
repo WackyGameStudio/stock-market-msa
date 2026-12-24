@@ -12,6 +12,14 @@ _BRACKET_TAG_RE = re.compile(r"\[[^\]]{1,12}\]|\([^)]{1,12}\)")
 _NON_ALNUM_KO_RE = re.compile(r"[^0-9A-Za-z가-힣\s]")
 _WHITESPACE_RE = re.compile(r"\s+")
 
+OFFICIAL_FILING_KINDS = frozenset({"DART_FILING", "SEC_8K", "SEC_FORM4"})
+
+
+def is_official_filing(event_kind: str) -> bool:
+    """Return True for regulatory filings identified by accession/receipt number."""
+    upper = (event_kind or "").strip().upper()
+    return upper in OFFICIAL_FILING_KINDS or upper.startswith("SEC_")
+
 
 def normalize_title_for_dedup(title: str) -> str:
     without_tags = _BRACKET_TAG_RE.sub(" ", title)
@@ -48,7 +56,15 @@ def compute_title_similarity(title_a: str, title_b: str) -> float:
     return intersection / union if union else 0.0
 
 
+def make_filing_cluster_id(event: NormalizedEvent) -> str:
+    """Unique deterministic cluster key for official filings (never collapses distinct filings)."""
+    key = f"{event.source}|{event.source_event_id}"
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+
+
 def make_cluster_id(event: NormalizedEvent) -> str:
+    if is_official_filing(event.event_kind):
+        return make_filing_cluster_id(event)
     base = normalize_title_for_dedup(event.base_title or event.title)
     key = f"{event.event_kind}|{event.published_at.date().isoformat()}|{base}"
     return hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
@@ -63,8 +79,14 @@ async def resolve_dedup_cluster(
 ) -> tuple[str, bool]:
     """Return (dedup_cluster_id, is_cluster_primary) for an event.
 
-    Excludes the event's own (source, source_event_id) so replays stay idempotent.
+    Official regulatory filings (DART, SEC 8-K, Form 4, etc.) are ALWAYS unique
+    by (source, source_event_id) and ALWAYS primary — even on replay after an
+    earlier buggy run mistakenly marked them as duplicates.
     """
+    if is_official_filing(event.event_kind):
+        return make_filing_cluster_id(event), True
+
+    # News items keep existing cluster assignment on replay for idempotency.
     existing_cluster = await session.execute(
         select(MarketEvent.dedup_cluster_id, MarketEvent.is_cluster_primary).where(
             MarketEvent.source == event.source,
@@ -75,10 +97,6 @@ async def resolve_dedup_cluster(
     if existing_row is not None and existing_row.dedup_cluster_id:
         return str(existing_row.dedup_cluster_id), bool(existing_row.is_cluster_primary)
 
-    # DART disclosures are distinct official filings; avoid collapsing distinct filings.
-    if event.event_kind == "DART_FILING":
-        return make_cluster_id(event), True
-
     window_start = event.published_at - timedelta(hours=window_hours)
     window_end = event.published_at + timedelta(hours=window_hours)
 
@@ -86,7 +104,7 @@ async def resolve_dedup_cluster(
         select(MarketEvent.dedup_cluster_id, MarketEvent.title)
         .where(
             MarketEvent.event_kind == event.event_kind,
-            MarketEvent.is_cluster_primary.is_(True),
+            MarketEvent.is_cluster_primary == True,  # noqa: E712
             MarketEvent.published_at >= window_start,
             MarketEvent.published_at <= window_end,
             MarketEvent.dedup_cluster_id.is_not(None),
