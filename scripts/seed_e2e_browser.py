@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import json
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -195,7 +194,7 @@ async def emit_live_event() -> None:
             )
             session.add(ev)
             await session.flush()
-            payload = json.dumps({"event_id": ev.id})
+            payload = str(ev.id)
             await session.execute(
                 text("SELECT pg_notify(:ch, :payload)"),
                 {"ch": MARKET_EVENTS_CHANNEL, "payload": payload},

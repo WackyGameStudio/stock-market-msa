@@ -34,6 +34,7 @@ try {
   await page.goto(baseUrl, { waitUntil: "networkidle" });
   await page.waitForFunction(
     () => document.getElementById("badge-db")?.textContent?.includes("DB: ok"),
+    undefined,
     { timeout: 15000 }
   );
   const macroText = await page.locator("#macro-list").innerText();
@@ -45,6 +46,7 @@ try {
   await page.click('button.tab[data-tab="live"]');
   await page.waitForFunction(
     () => document.getElementById("sse-status")?.textContent?.includes("실시간 수신 중"),
+    undefined,
     { timeout: 15000 }
   );
   if (emitLiveCmd) {
@@ -54,6 +56,7 @@ try {
         document
           .getElementById("live-feed")
           ?.innerText?.includes("E2E 실시간 SSE 테스트 공시"),
+      undefined,
       { timeout: 15000 }
     );
   }
@@ -63,6 +66,7 @@ try {
   await page.click("#btn-resolve");
   await page.waitForFunction(
     () => document.getElementById("resolve-result")?.innerText?.includes("005930"),
+    undefined,
     { timeout: 10000 }
   );
 
@@ -73,6 +77,7 @@ try {
   await page.waitForFunction(
     () => document.getElementById("insider-list")?.innerText?.includes("Form 4") ||
           document.getElementById("insider-list")?.innerText?.includes("4/"),
+    undefined,
     { timeout: 15000 }
   );
   const instText = await page.locator("#institution-list").innerText();
@@ -82,10 +87,12 @@ try {
   await page.click('button.tab[data-tab="ops"]');
   await page.waitForFunction(
     () => document.getElementById("ops-sources-list")?.innerText?.includes("dart"),
+    undefined,
     { timeout: 15000 }
   );
   await page.waitForFunction(
     () => document.getElementById("ops-dlq-list")?.innerText?.includes("ValueError"),
+    undefined,
     { timeout: 15000 }
   );
 
@@ -93,6 +100,7 @@ try {
   await page.locator("#ops-dlq-list button").first().click();
   await page.waitForFunction(
     () => document.getElementById("ops-dlq-list")?.innerText?.includes("403 토큰 필요"),
+    undefined,
     { timeout: 10000 }
   );
   // Enter ops token -> reprocess succeeds and clears seeded DLQ row
@@ -100,6 +108,7 @@ try {
   await page.locator("#ops-dlq-list button").first().click();
   await page.waitForFunction(
     () => document.getElementById("ops-dlq-list")?.innerText?.includes("미처리 DLQ 없음"),
+    undefined,
     { timeout: 15000 }
   );
 
