@@ -21,7 +21,7 @@ from core.collectors.queue_writer import RawQueueRecord, enqueue_raw_events  # n
 from core.processor.worker import MARKET_EVENTS_CHANNEL, process_one_batch  # noqa: E402
 from core.shared.config import get_settings  # noqa: E402
 from core.shared.db import create_engine, create_session_factory  # noqa: E402
-from core.shared.models import DlqEvent, MarketEvent, SourcePollStatus  # noqa: E402
+from core.shared.models import DlqEvent, MarketEvent, RawIngestQueue, SourcePollStatus  # noqa: E402
 from tests.unit.test_p0_p1_form4_and_experiments import AAPL_FORM4_ORIGINAL_XML  # noqa: E402
 from tests.unit.test_p2_p3_13f_mcp_itch_cache import SAMPLE_13F_Q2_XML, SAMPLE_13F_Q3_XML  # noqa: E402
 
@@ -157,8 +157,19 @@ async def seed_all() -> None:
                     rows_inserted=1,
                 )
             )
+            failed_q = RawIngestQueue(
+                source="dart",
+                source_event_id="e2e-dlq-seed",
+                payload_json={"rcept_no": "e2e-dlq-seed", "report_nm": "복구테스트"},
+                status="FAILED",
+                attempts=1,
+                trace_id=uuid4(),
+            )
+            session.add(failed_q)
+            await session.flush()
             session.add(
                 DlqEvent(
+                    raw_queue_id=failed_q.id,
                     source="dart",
                     error_type="ValueError",
                     error_detail="E2E seeded malformed payload",
